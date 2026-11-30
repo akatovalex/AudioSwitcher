@@ -3,6 +3,12 @@ name: Build and Attach EXE
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.2)"
+        required: true
+        default: "v1.0.2"
 
 permissions:
   contents: write
@@ -20,9 +26,16 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Publish single-file EXE
-        run: dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained false
+        run: dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained false -o publish
 
       - name: Upload EXE to Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "bin/Release/net8.0-windows/win-x64/publish/AudioSwitch.exe" --clobber
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          gh release upload "$env:TAG" "publish/AudioSwitch.exe" --clobber
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$env:TAG" "publish/AudioSwitch.exe" --title "$env:TAG" --generate-notes
+          }
