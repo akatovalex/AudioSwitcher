@@ -17,6 +17,11 @@ namespace AudioSwitch;
 
 public partial class MainWindow : Window
 {
+    private const double BaseInnerWidth = 350.0;
+    private const double OuterShadowMargin = 20.0;
+    private const double MinUiScale = 0.8;
+    private const double MaxUiScale = 1.8;
+
     private readonly AppSettings _settings;
     private readonly ObservableCollection<AppSessionVm> _appSessions = new();
     private readonly DispatcherTimer _mixerTimer;
@@ -27,8 +32,10 @@ public partial class MainWindow : Window
     private bool _isUpdatingUi;
     private bool _masterMuted;
     private bool _manualHeightOverride;
+    private double _uiScale = 1.0;
     private string? _masterDeviceTitle;
     private string? _masterDeviceSubtitle;
+    private DateTime _settingsPopupClosedAt = DateTime.MinValue;
 
     private static readonly SolidColorBrush ActiveSliderBrush = new((Color)ColorConverter.ConvertFromString("#10B981"));
     private static readonly SolidColorBrush MutedSliderBrush = new((Color)ColorConverter.ConvertFromString("#52525B"));
@@ -40,12 +47,18 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        _settings = SettingsStore.Load();
+        _isUpdatingUi = true;
         InitializeComponent();
         Icon = CreateMegaphoneIcon();
 
-        _settings = SettingsStore.Load();
         AppsList.ItemsSource = _appSessions;
         ApplyTabSelection(_settings.LastTab);
+
+        double initialScale = Math.Clamp(_settings.UiScale, MinUiScale, MaxUiScale);
+        ScaleSlider.Value = Math.Round(initialScale * 100);
+        ApplyUiScale(initialScale, clampToMonitor: false);
+        _isUpdatingUi = false;
 
         _mixerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _mixerTimer.Tick += (_, _) =>
@@ -101,7 +114,7 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region Lifecycle, Position & Auto-Height Stretching
+    #region Lifecycle, Position, Scaling & Auto-Height
 
     private void Window_SourceInitialized(object? sender, EventArgs e)
     {
@@ -118,6 +131,8 @@ public partial class MainWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        ApplyUiScale(_uiScale, clampToMonitor: true);
+
         _audioManager = new AudioManager();
         _devicesChangedHandler = () => Dispatcher.BeginInvoke(RefreshCurrentView);
         _audioManager.DevicesChanged += _devicesChangedHandler;
@@ -157,14 +172,60 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AutoStretchWindowHeight(double desiredContentHeight)
+    private void ApplyUiScale(double scale, bool clampToMonitor)
+    {
+        scale = Math.Clamp(Math.Round(scale, 2), MinUiScale, MaxUiScale);
+        _uiScale = scale;
+        _settings.UiScale = scale;
+
+        RootScaleTransform.ScaleX = scale;
+        RootScaleTransform.ScaleY = scale;
+        ScaleResetBtn.Content = $"{(int)Math.Round(scale * 100)}%";
+
+        double targetWidth = Math.Round(BaseInnerWidth * scale + OuterShadowMargin);
+        double targetMinHeight = Math.Round(360 * scale + OuterShadowMargin);
+
+        if (clampToMonitor && IsLoaded)
+        {
+            var work = GetCurrentMonitorWorkAreaDip();
+            double maxW = Math.Max(300, work.Width - 16);
+            double maxMinH = Math.Max(260, work.Height - 16);
+            targetWidth = Math.Min(targetWidth, maxW);
+            targetMinHeight = Math.Min(targetMinHeight, maxMinH);
+        }
+
+        MinWidth = targetWidth;
+        MaxWidth = targetWidth;
+        Width = targetWidth;
+        MinHeight = targetMinHeight;
+
+        if (!IsLoaded)
+            return;
+
+        if (TabMixer.IsChecked == true)
+            StretchForMixer();
+        else
+            StretchForDevices();
+
+        if (clampToMonitor && WindowState == WindowState.Normal)
+        {
+            var work = GetCurrentMonitorWorkAreaDip();
+            if (Left + Width > work.Right - 4)
+                Left = Math.Max(work.Left + 4, work.Right - Width - 4);
+            if (Top + Height > work.Bottom - 4)
+                Top = Math.Max(work.Top + 4, work.Bottom - Height - 4);
+        }
+    }
+
+    private void AutoStretchWindowHeight(double desiredWindowHeight)
     {
         if (_manualHeightOverride || WindowState != WindowState.Normal)
             return;
 
         var work = GetCurrentMonitorWorkAreaDip();
         double maxH = Math.Max(MinHeight, work.Height - 12);
-        double targetH = Math.Clamp(desiredContentHeight, 440, maxH);
+        double minTargetH = Math.Min(maxH, Math.Round(420 * _uiScale + OuterShadowMargin));
+        double targetH = Math.Clamp(desiredWindowHeight, minTargetH, maxH);
 
         if (Math.Abs(Height - targetH) > 6)
             Height = targetH;
@@ -307,12 +368,18 @@ public partial class MainWindow : Window
         int favCount = OfflineFavoritesList.Items.Count;
         int disabledCount = DisabledExpander.IsExpanded ? OtherDisabledList.Items.Count : 0;
 
-        double needed = 120
-                        + activeCount * 56
-                        + (favCount > 0 ? 32 + favCount * 50 : 0)
-                        + (DisabledExpander.Visibility == Visibility.Visible ? 38 + disabledCount * 50 : 0);
+        double baseInnerHeight = 100
+                                 + activeCount * 56
+                                 + (favCount > 0 ? 32 + favCount * 50 : 0)
+                                 + (DisabledExpander.Visibility == Visibility.Visible ? 38 + disabledCount * 50 : 0);
 
-        AutoStretchWindowHeight(needed);
+        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterShadowMargin));
+    }
+
+    private void StretchForMixer()
+    {
+        double baseInnerHeight = 175 + Math.Max(1, _appSessions.Count) * 63;
+        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterShadowMargin));
     }
 
     private void RefreshMixer()
@@ -367,14 +434,67 @@ public partial class MainWindow : Window
             }
 
             NoAppsText.Visibility = _appSessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-            double neededHeight = 195 + Math.Max(1, _appSessions.Count) * 63;
-            AutoStretchWindowHeight(neededHeight);
+            StretchForMixer();
         }
         finally
         {
             _isUpdatingUi = false;
         }
+    }
+
+    #endregion
+
+    #region Settings Popup & Scale Slider
+
+    private void GeneralSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if ((DateTime.UtcNow - _settingsPopupClosedAt).TotalMilliseconds < 200)
+            return;
+
+        const double popupWidth = 228;
+        SettingsPopup.HorizontalOffset = Math.Max(4, MainCardBorder.ActualWidth - popupWidth - 4);
+        SettingsPopup.VerticalOffset = Math.Round(48 * _uiScale) + 4;
+        SettingsPopup.IsOpen = true;
+    }
+
+    private void SettingsPopup_Closed(object? sender, EventArgs e)
+    {
+        _settingsPopupClosedAt = DateTime.UtcNow;
+        SaveWindowPosition();
+        SettingsStore.Save(_settings);
+    }
+
+    private void ScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingUi) return;
+
+        _manualHeightOverride = false;
+        ApplyUiScale(e.NewValue / 100.0, clampToMonitor: true);
+    }
+
+    private void ScaleReset_Click(object sender, RoutedEventArgs e)
+    {
+        _manualHeightOverride = false;
+        _isUpdatingUi = true;
+        ScaleSlider.Value = 100;
+        _isUpdatingUi = false;
+
+        ApplyUiScale(1.0, clampToMonitor: true);
+        SaveWindowPosition();
+        SettingsStore.Save(_settings);
+    }
+
+    private void OpenClassicSounds_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsPopup.IsOpen = false;
+        int tabIndex = TabInput.IsChecked == true ? 1 : 0;
+        OpenClassicSoundPanel(tabIndex);
+    }
+
+    private void OpenWindowsSoundSettings_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsPopup.IsOpen = false;
+        OpenWindowsSoundSettings();
     }
 
     #endregion
@@ -471,42 +591,6 @@ public partial class MainWindow : Window
             return;
 
         _ = OpenDevicePropertiesAsync(_masterDeviceTitle, _masterDeviceSubtitle ?? string.Empty, EDataFlow.eRender);
-    }
-
-    private void GeneralSettings_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button btn) return;
-
-        var menu = new ContextMenu
-        {
-            Style = (Style)FindResource("DarkContextMenuStyle"),
-            PlacementTarget = btn,
-            Placement = PlacementMode.Bottom
-        };
-
-        var itemStyle = (Style)FindResource("DarkActionMenuItemStyle");
-
-        var classicSoundsItem = new MenuItem
-        {
-            Header = "Звуки",
-            Style = itemStyle
-        };
-        classicSoundsItem.Click += (_, _) =>
-        {
-            int tabIndex = TabInput.IsChecked == true ? 1 : 0;
-            OpenClassicSoundPanel(tabIndex);
-        };
-
-        var winSettingsItem = new MenuItem
-        {
-            Header = "Параметры звука",
-            Style = itemStyle
-        };
-        winSettingsItem.Click += (_, _) => OpenWindowsSoundSettings();
-
-        menu.Items.Add(classicSoundsItem);
-        menu.Items.Add(winSettingsItem);
-        menu.IsOpen = true;
     }
 
     private static void OpenClassicSoundPanel(int tabIndex)
@@ -619,7 +703,7 @@ public partial class MainWindow : Window
                 }
 
                 if (bestMatch == null)
-                    return true; // Окно найдено, но устройство скрыто фильтром mmsys.cpl
+                    return true;
 
                 if (bestMatch.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scrollObj) &&
                     scrollObj is ScrollItemPattern scrollPattern)
@@ -823,7 +907,8 @@ public partial class MainWindow : Window
         {
             Style = (Style)FindResource("DarkContextMenuStyle"),
             PlacementTarget = btn,
-            Placement = PlacementMode.Bottom
+            Placement = PlacementMode.Bottom,
+            LayoutTransform = new ScaleTransform(_uiScale, _uiScale)
         };
 
         var itemStyle = (Style)FindResource("DarkMenuItemStyle");
@@ -881,6 +966,7 @@ public partial class MainWindow : Window
     {
         if (e.ButtonState == MouseButtonState.Pressed)
         {
+            SettingsPopup.IsOpen = false;
             DragMove();
             SaveWindowPosition();
             SettingsStore.Save(_settings);

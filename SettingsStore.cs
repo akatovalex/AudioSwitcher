@@ -15,6 +15,7 @@ public sealed class AppSettings
     public int? WindowX { get; set; }
     public int? WindowY { get; set; }
     public string LastTab { get; set; } = "Mixer";
+    public double UiScale { get; set; } = 1.0;
     public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -48,6 +49,9 @@ public static class SettingsStore
                 return new AppSettings();
 
             data.LastTab = data.LastTab is "Mixer" or "Output" or "Input" ? data.LastTab : "Mixer";
+            data.UiScale = double.IsFinite(data.UiScale)
+                ? Math.Clamp(Math.Round(data.UiScale, 2), 0.8, 1.8)
+                : 1.0;
 
             var cleanFavorites = new Dictionary<string, FavoriteEntry>(StringComparer.OrdinalIgnoreCase);
             if (data.Favorites != null)

@@ -13,6 +13,7 @@
         ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI Variable Text, Segoe UI"
+        TextOptions.TextFormattingMode="Ideal"
         SourceInitialized="Window_SourceInitialized"
         Loaded="Window_Loaded"
         Closing="Window_Closing"
@@ -95,6 +96,36 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#232329"/>
                                 <Setter Property="Foreground" Value="#F4F4F5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Кнопка пункта меню в выпадающей панели шестерёнки -->
+        <Style x:Key="PopupMenuBtnStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="#E4E4E7"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="8,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#25252E"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -521,29 +552,6 @@
             </Setter>
         </Style>
 
-        <!-- Пункт меню-действия (для общей шестерёнки) -->
-        <Style x:Key="DarkActionMenuItemStyle" TargetType="MenuItem">
-            <Setter Property="Foreground" Value="#E4E4E7"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Padding" Value="10,7"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#25252E"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <!-- Шаблон карточки активного устройства (1 клик + Выравнивание + Настройки + Откл + Звезда) -->
         <DataTemplate x:Key="ActiveDeviceTemplate">
             <Border x:Name="Card"
@@ -706,7 +714,8 @@
     </Window.Resources>
 
     <!-- Основной контейнер -->
-    <Border Margin="10"
+    <Border x:Name="MainCardBorder"
+            Margin="10"
             Background="#111114"
             BorderBrush="#25252C"
             BorderThickness="1"
@@ -716,309 +725,414 @@
         </Border.Effect>
 
         <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="48"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
+            <!-- Масштабируемое содержимое: шрифты, иконки и карточки -->
+            <Grid x:Name="RootContentGrid">
+                <Grid.LayoutTransform>
+                    <ScaleTransform x:Name="RootScaleTransform" ScaleX="1" ScaleY="1"/>
+                </Grid.LayoutTransform>
 
-            <!-- Единая верхняя панель -->
-            <Border Grid.Row="0"
-                    Background="#141418"
-                    BorderBrush="#202026"
-                    BorderThickness="0,0,0,1"
-                    CornerRadius="14,14,0,0"
-                    MouseLeftButtonDown="TopBar_MouseLeftButtonDown">
-                <Grid Margin="10,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0"
-                            Background="#1C1C22"
-                            CornerRadius="8"
-                            Padding="3"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="TabMixer"
-                                         Content="Микшер"
-                                         GroupName="Tabs"
-                                         IsChecked="True"
-                                         Style="{StaticResource TabPillStyle}"
-                                         Checked="Tab_Checked"/>
-                            <RadioButton x:Name="TabOutput"
-                                         Content="Аудио"
-                                         GroupName="Tabs"
-                                         Style="{StaticResource TabPillStyle}"
-                                         Checked="Tab_Checked"/>
-                            <RadioButton x:Name="TabInput"
-                                         Content="Микрофоны"
-                                         GroupName="Tabs"
-                                         Style="{StaticResource TabPillStyle}"
-                                         Checked="Tab_Checked"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Общая шестерёнка + кнопки окна -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource TopIconBtnStyle}"
-                                Click="GeneralSettings_Click"
-                                ToolTip="Настройки звука"
-                                Margin="0,0,2,0">
-                            <Viewbox Width="13" Height="13">
-                                <Path Data="M 17.2,12 A 5.2,5.2 0 1 0 6.8,12 A 5.2,5.2 0 1 0 17.2,12 M 12,5.8 L 12,3.4 M 12,18.2 L 12,20.6 M 5.8,12 L 3.4,12 M 18.2,12 L 20.6,12 M 16.4,7.6 L 18.1,5.9 M 16.4,16.4 L 18.1,18.1 M 7.6,16.4 L 5.9,18.1 M 7.6,7.6 L 5.9,5.9"
-                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      StrokeThickness="2.1"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"/>
-                            </Viewbox>
-                        </Button>
-                        <Button Style="{StaticResource TopIconBtnStyle}" Click="Minimize_Click" Margin="0,0,2,0">
-                            <Path Data="M 0,0 L 10,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                        </Button>
-                        <Button Style="{StaticResource TopIconBtnStyle}" Click="Close_Click">
-                            <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- ВКЛАДКА 1: МИКШЕР -->
-            <Grid x:Name="MixerView" Grid.Row="1" Margin="11,10,11,11">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="48"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- Общая громкость текущего устройства -->
-                <Border Grid.Row="0"
-                        Background="#18181D"
-                        BorderBrush="#26262F"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="10,8">
-                    <StackPanel>
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="MasterDeviceName"
-                                       Grid.Column="1"
-                                       Text="-"
-                                       Foreground="#FAFAFA"
-                                       FontSize="12.5"
-                                       FontWeight="SemiBold"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"/>
-                            <Button x:Name="MasterSettingsBtn"
-                                    Grid.Column="2"
-                                    Style="{StaticResource DeviceSettingsBtnStyle}"
-                                    Click="MasterSettings_Click"
-                                    ToolTip="Настройки текущего устройства"
-                                    Margin="6,0,2,0"
-                                    VerticalAlignment="Center"/>
-                            <TextBlock x:Name="MasterPercentText"
-                                       Grid.Column="3"
-                                       Text="0%"
-                                       Foreground="#A1A1AA"
-                                       FontSize="11.5"
-                                       FontWeight="Medium"
-                                       VerticalAlignment="Center"
-                                       Margin="4,0,0,0"/>
-                        </Grid>
+                <!-- Единая верхняя панель -->
+                <Border x:Name="TopBarBorder"
+                        Grid.Row="0"
+                        Background="#141418"
+                        BorderBrush="#202026"
+                        BorderThickness="0,0,0,1"
+                        CornerRadius="14,14,0,0"
+                        MouseLeftButtonDown="TopBar_MouseLeftButtonDown">
+                    <Grid Margin="10,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
 
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="MasterMuteBtn"
-                                    Style="{StaticResource MuteBtnStyle}"
-                                    Click="MasterMute_Click"
-                                    Margin="0,0,6,0">
+                        <Border Grid.Column="0"
+                                Background="#1C1C22"
+                                CornerRadius="8"
+                                Padding="3"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="TabMixer"
+                                             Content="Микшер"
+                                             GroupName="Tabs"
+                                             IsChecked="True"
+                                             Style="{StaticResource TabPillStyle}"
+                                             Checked="Tab_Checked"/>
+                                <RadioButton x:Name="TabOutput"
+                                             Content="Аудио"
+                                             GroupName="Tabs"
+                                             Style="{StaticResource TabPillStyle}"
+                                             Checked="Tab_Checked"/>
+                                <RadioButton x:Name="TabInput"
+                                             Content="Микрофоны"
+                                             GroupName="Tabs"
+                                             Style="{StaticResource TabPillStyle}"
+                                             Checked="Tab_Checked"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Общая шестерёнка + кнопки окна -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource TopIconBtnStyle}"
+                                    Click="GeneralSettings_Click"
+                                    ToolTip="Настройки и масштаб"
+                                    Margin="0,0,2,0">
                                 <Viewbox Width="13" Height="13">
-                                    <Path x:Name="MasterMuteIcon"
-                                          Data="M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 15.5,8.5 A 5,5 0 0 1 15.5,15.5 M 18.5,5.5 A 9,9 0 0 1 18.5,18.5"
+                                    <Path Data="M 17.2,12 A 5.2,5.2 0 1 0 6.8,12 A 5.2,5.2 0 1 0 17.2,12 M 12,5.8 L 12,3.4 M 12,18.2 L 12,20.6 M 5.8,12 L 3.4,12 M 18.2,12 L 20.6,12 M 16.4,7.6 L 18.1,5.9 M 16.4,16.4 L 18.1,18.1 M 7.6,16.4 L 5.9,18.1 M 7.6,7.6 L 5.9,5.9"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                          StrokeThickness="1.8"
-                                          StrokeLineJoin="Round"
+                                          StrokeThickness="2.1"
                                           StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"/>
+                                          StrokeEndLineCap="Round"/>
                                 </Viewbox>
                             </Button>
-                            <Slider x:Name="MasterSlider"
-                                    Grid.Column="1"
-                                    Style="{StaticResource MinimalSliderStyle}"
-                                    ValueChanged="MasterSlider_ValueChanged"/>
-                        </Grid>
-                    </StackPanel>
+                            <Button Style="{StaticResource TopIconBtnStyle}" Click="Minimize_Click" Margin="0,0,2,0">
+                                <Path Data="M 0,0 L 10,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Button>
+                            <Button Style="{StaticResource TopIconBtnStyle}" Click="Close_Click">
+                                <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
-                <TextBlock Grid.Row="1"
-                           Text="ПРИЛОЖЕНИЯ"
-                           Foreground="#52525B"
-                           FontSize="10"
-                           FontWeight="SemiBold"
-                           Margin="4,10,0,5"/>
+                <!-- ВКЛАДКА 1: МИКШЕР -->
+                <Grid x:Name="MixerView" Grid.Row="1" Margin="11,10,11,11">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                <!-- Список приложений -->
-                <Grid Grid.Row="2">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl x:Name="AppsList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="#16161B"
-                                            BorderBrush="#222229"
-                                            BorderThickness="1"
-                                            CornerRadius="9"
-                                            Padding="9,6"
-                                            Margin="0,0,0,5">
-                                        <StackPanel>
-                                            <Grid Margin="0,0,0,2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="32"/>
-                                                </Grid.ColumnDefinitions>
+                    <!-- Общая громкость текущего устройства -->
+                    <Border Grid.Row="0"
+                            Background="#18181D"
+                            BorderBrush="#26262F"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="10,8">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="MasterDeviceName"
+                                           Grid.Column="1"
+                                           Text="-"
+                                           Foreground="#FAFAFA"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <Button x:Name="MasterSettingsBtn"
+                                        Grid.Column="2"
+                                        Style="{StaticResource DeviceSettingsBtnStyle}"
+                                        Click="MasterSettings_Click"
+                                        ToolTip="Настройки текущего устройства"
+                                        Margin="6,0,2,0"
+                                        VerticalAlignment="Center"/>
+                                <TextBlock x:Name="MasterPercentText"
+                                           Grid.Column="3"
+                                           Text="0%"
+                                           Foreground="#A1A1AA"
+                                           FontSize="11.5"
+                                           FontWeight="Medium"
+                                           VerticalAlignment="Center"
+                                           Margin="4,0,0,0"/>
+                            </Grid>
 
-                                                <Grid Grid.Column="0" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
-                                                    <Border Background="#25252E" CornerRadius="4"
-                                                            Visibility="{Binding HasNoIcon, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="{Binding Initial}"
-                                                                   Foreground="#A1A1AA"
-                                                                   FontSize="9.5"
-                                                                   FontWeight="SemiBold"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center"/>
-                                                    </Border>
-                                                    <Image Source="{Binding Icon}"
-                                                           Width="16" Height="16"
-                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="MasterMuteBtn"
+                                        Style="{StaticResource MuteBtnStyle}"
+                                        Click="MasterMute_Click"
+                                        Margin="0,0,6,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Path x:Name="MasterMuteIcon"
+                                              Data="M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 15.5,8.5 A 5,5 0 0 1 15.5,15.5 M 18.5,5.5 A 9,9 0 0 1 18.5,18.5"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.8"
+                                              StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Fill="Transparent"/>
+                                    </Viewbox>
+                                </Button>
+                                <Slider x:Name="MasterSlider"
+                                        Grid.Column="1"
+                                        Style="{StaticResource MinimalSliderStyle}"
+                                        ValueChanged="MasterSlider_ValueChanged"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Grid.Row="1"
+                               Text="ПРИЛОЖЕНИЯ"
+                               Foreground="#52525B"
+                               FontSize="10"
+                               FontWeight="SemiBold"
+                               Margin="4,10,0,5"/>
+
+                    <!-- Список приложений -->
+                    <Grid Grid.Row="2">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="AppsList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#16161B"
+                                                BorderBrush="#222229"
+                                                BorderThickness="1"
+                                                CornerRadius="9"
+                                                Padding="9,6"
+                                                Margin="0,0,0,5">
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="32"/>
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Grid Grid.Column="0" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                        <Border Background="#25252E" CornerRadius="4"
+                                                                Visibility="{Binding HasNoIcon, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="{Binding Initial}"
+                                                                       Foreground="#A1A1AA"
+                                                                       FontSize="9.5"
+                                                                       FontWeight="SemiBold"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <Image Source="{Binding Icon}"
+                                                               Width="16" Height="16"
+                                                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Grid>
+
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding Name}"
+                                                               Foreground="#E4E4E7"
+                                                               FontSize="12"
+                                                               FontWeight="Medium"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"/>
+
+                                                    <Button Grid.Column="2"
+                                                            Style="{StaticResource RouteBtnStyle}"
+                                                            Visibility="{Binding CanRoute, Converter={StaticResource BoolToVis}}"
+                                                            Click="AppRoute_Click"
+                                                            ToolTip="{Binding RouteTooltip}"
+                                                            Margin="5,0,3,0"
+                                                            VerticalAlignment="Center"/>
+
+                                                    <TextBlock Grid.Column="3"
+                                                               Text="{Binding PercentText}"
+                                                               Foreground="#71717A"
+                                                               FontSize="11"
+                                                               HorizontalAlignment="Right"
+                                                               VerticalAlignment="Center"/>
                                                 </Grid>
 
-                                                <TextBlock Grid.Column="1"
-                                                           Text="{Binding Name}"
-                                                           Foreground="#E4E4E7"
-                                                           FontSize="12"
-                                                           FontWeight="Medium"
-                                                           VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis"/>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Style="{StaticResource MuteBtnStyle}"
+                                                            Click="AppMute_Click"
+                                                            Margin="0,0,6,0">
+                                                        <Viewbox Width="13" Height="13">
+                                                            <Path Data="{Binding MuteIconGeometry}"
+                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  StrokeThickness="1.8"
+                                                                  StrokeLineJoin="Round"
+                                                                  StrokeStartLineCap="Round"
+                                                                  StrokeEndLineCap="Round"
+                                                                  Fill="Transparent"/>
+                                                        </Viewbox>
+                                                    </Button>
+                                                    <Slider Grid.Column="1"
+                                                            Value="{Binding Volume, Mode=TwoWay}"
+                                                            Foreground="{Binding SliderBrush}"
+                                                            Style="{StaticResource MinimalSliderStyle}"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
 
-                                                <Button Grid.Column="2"
-                                                        Style="{StaticResource RouteBtnStyle}"
-                                                        Visibility="{Binding CanRoute, Converter={StaticResource BoolToVis}}"
-                                                        Click="AppRoute_Click"
-                                                        ToolTip="{Binding RouteTooltip}"
-                                                        Margin="5,0,3,0"
-                                                        VerticalAlignment="Center"/>
-
-                                                <TextBlock Grid.Column="3"
-                                                           Text="{Binding PercentText}"
-                                                           Foreground="#71717A"
-                                                           FontSize="11"
-                                                           HorizontalAlignment="Right"
-                                                           VerticalAlignment="Center"/>
-                                            </Grid>
-
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Button Style="{StaticResource MuteBtnStyle}"
-                                                        Click="AppMute_Click"
-                                                        Margin="0,0,6,0">
-                                                    <Viewbox Width="13" Height="13">
-                                                        <Path Data="{Binding MuteIconGeometry}"
-                                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                              StrokeThickness="1.8"
-                                                              StrokeLineJoin="Round"
-                                                              StrokeStartLineCap="Round"
-                                                              StrokeEndLineCap="Round"
-                                                              Fill="Transparent"/>
-                                                    </Viewbox>
-                                                </Button>
-                                                <Slider Grid.Column="1"
-                                                        Value="{Binding Volume, Mode=TwoWay}"
-                                                        Foreground="{Binding SliderBrush}"
-                                                        Style="{StaticResource MinimalSliderStyle}"/>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-
-                    <TextBlock x:Name="NoAppsText"
-                               Text="Нет активных аудиосессий"
-                               Foreground="#52525B"
-                               FontSize="12"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Visibility="Collapsed"/>
-                </Grid>
-            </Grid>
-
-            <!-- ВКЛАДКИ 2 и 3: УСТРОЙСТВА -->
-            <Grid x:Name="DevicesView" Grid.Row="1" Margin="11,10,11,11" Visibility="Collapsed">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <ItemsControl x:Name="ActiveDevicesList"
-                                      ItemTemplate="{StaticResource ActiveDeviceTemplate}"/>
-
-                        <TextBlock x:Name="NoActiveDevicesText"
-                                   Text="Нет активных устройств"
+                        <TextBlock x:Name="NoAppsText"
+                                   Text="Нет активных аудиосессий"
                                    Foreground="#52525B"
                                    FontSize="12"
                                    HorizontalAlignment="Center"
-                                   Margin="0,14,0,14"
+                                   VerticalAlignment="Center"
                                    Visibility="Collapsed"/>
+                    </Grid>
+                </Grid>
 
-                        <!-- Избранные неактивные — всегда раскрыты -->
-                        <StackPanel x:Name="OfflineFavoritesSection" Margin="0,10,0,0" Visibility="Collapsed">
-                            <TextBlock Text="ИЗБРАННЫЕ · НЕАКТИВНЫ"
-                                       Foreground="#71717A"
-                                       FontSize="10"
-                                       FontWeight="SemiBold"
-                                       Margin="4,0,0,6"/>
-                            <ItemsControl x:Name="OfflineFavoritesList"
-                                          ItemTemplate="{StaticResource OfflineDeviceTemplate}"/>
-                        </StackPanel>
+                <!-- ВКЛАДКИ 2 и 3: УСТРОЙСТВА -->
+                <Grid x:Name="DevicesView" Grid.Row="1" Margin="11,10,11,11" Visibility="Collapsed">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <ItemsControl x:Name="ActiveDevicesList"
+                                          ItemTemplate="{StaticResource ActiveDeviceTemplate}"/>
 
-                        <!-- Отключённые не избранные — свёрнуты -->
-                        <Expander x:Name="DisabledExpander"
-                                  Style="{StaticResource MinimalExpanderStyle}"
-                                  IsExpanded="False"
-                                  Margin="0,8,0,0"
-                                  Visibility="Collapsed"
-                                  Expanded="DisabledExpander_Changed"
-                                  Collapsed="DisabledExpander_Changed">
-                            <Expander.Header>
-                                <TextBlock x:Name="DisabledHeaderText"
-                                           Text="Отключённые"
+                            <TextBlock x:Name="NoActiveDevicesText"
+                                       Text="Нет активных устройств"
+                                       Foreground="#52525B"
+                                       FontSize="12"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,14,0,14"
+                                       Visibility="Collapsed"/>
+
+                            <!-- Избранные неактивные — всегда раскрыты -->
+                            <StackPanel x:Name="OfflineFavoritesSection" Margin="0,10,0,0" Visibility="Collapsed">
+                                <TextBlock Text="ИЗБРАННЫЕ · НЕАКТИВНЫ"
                                            Foreground="#71717A"
-                                           FontSize="11.5"
-                                           FontWeight="Medium"/>
-                            </Expander.Header>
-                            <ItemsControl x:Name="OtherDisabledList"
-                                          ItemTemplate="{StaticResource OfflineDeviceTemplate}"/>
-                        </Expander>
-                    </StackPanel>
-                </ScrollViewer>
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Margin="4,0,0,6"/>
+                                <ItemsControl x:Name="OfflineFavoritesList"
+                                              ItemTemplate="{StaticResource OfflineDeviceTemplate}"/>
+                            </StackPanel>
+
+                            <!-- Отключённые не избранные — свёрнуты -->
+                            <Expander x:Name="DisabledExpander"
+                                      Style="{StaticResource MinimalExpanderStyle}"
+                                      IsExpanded="False"
+                                      Margin="0,8,0,0"
+                                      Visibility="Collapsed"
+                                      Expanded="DisabledExpander_Changed"
+                                      Collapsed="DisabledExpander_Changed">
+                                <Expander.Header>
+                                    <TextBlock x:Name="DisabledHeaderText"
+                                               Text="Отключённые"
+                                               Foreground="#71717A"
+                                               FontSize="11.5"
+                                               FontWeight="Medium"/>
+                                </Expander.Header>
+                                <ItemsControl x:Name="OtherDisabledList"
+                                              ItemTemplate="{StaticResource OfflineDeviceTemplate}"/>
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
             </Grid>
 
+            <!-- Выпадающая панель общей шестерёнки (вне LayoutTransform — не прыгает при перетаскивании) -->
+            <Popup x:Name="SettingsPopup"
+                   PlacementTarget="{Binding ElementName=MainCardBorder}"
+                   Placement="Relative"
+                   AllowsTransparency="True"
+                   StaysOpen="False"
+                   PopupAnimation="Fade"
+                   Closed="SettingsPopup_Closed">
+                <Border Width="216"
+                        Background="#18181D"
+                        BorderBrush="#2C2C35"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="10,9"
+                        Margin="6,2,6,8">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.5"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <Grid Margin="2,0,2,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Шрифты и иконки"
+                                       Foreground="#A1A1AA"
+                                       FontSize="11.5"
+                                       FontWeight="Medium"
+                                       VerticalAlignment="Center"/>
+                            <Button x:Name="ScaleResetBtn"
+                                    Grid.Column="1"
+                                    Content="100%"
+                                    Click="ScaleReset_Click"
+                                    Cursor="Hand"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    ToolTip="Сбросить масштаб на 100%">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="5,1">
+                                            <TextBlock Text="{TemplateBinding Content}"
+                                                       Foreground="#10B981"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#25252E"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </Grid>
+
+                        <Grid Margin="2,0,2,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Viewbox Width="10" Height="10" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Path Data="M 4,12 L 20,12"
+                                      Stroke="#71717A"
+                                      StrokeThickness="2.4"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"/>
+                            </Viewbox>
+                            <Slider x:Name="ScaleSlider"
+                                    Grid.Column="1"
+                                    Minimum="80"
+                                    Maximum="180"
+                                    TickFrequency="5"
+                                    IsSnapToTickEnabled="True"
+                                    Value="100"
+                                    Style="{StaticResource MinimalSliderStyle}"
+                                    ValueChanged="ScaleSlider_ValueChanged"/>
+                            <Viewbox Width="10" Height="10" Margin="7,0,0,0" VerticalAlignment="Center">
+                                <Path Data="M 12,4 L 12,20 M 4,12 L 20,12"
+                                      Stroke="#71717A"
+                                      StrokeThickness="2.4"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"/>
+                            </Viewbox>
+                        </Grid>
+
+                        <Border Height="1" Background="#262630" Margin="2,3,2,5"/>
+
+                        <Button Content="Звуки"
+                                Style="{StaticResource PopupMenuBtnStyle}"
+                                Click="OpenClassicSounds_Click"/>
+                        <Button Content="Параметры звука"
+                                Style="{StaticResource PopupMenuBtnStyle}"
+                                Click="OpenWindowsSoundSettings_Click"/>
+                    </StackPanel>
+                </Border>
+            </Popup>
+
             <!-- Невидимая ручка вертикального растягивания снизу -->
-            <Thumb Grid.Row="1"
-                   Height="7"
+            <Thumb Height="7"
                    VerticalAlignment="Bottom"
                    Cursor="SizeNS"
                    Opacity="0"
