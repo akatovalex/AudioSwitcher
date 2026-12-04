@@ -26,7 +26,7 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Publish single-file EXE
-        run: dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained false -o publish
+        run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o publish
 
       - name: Upload EXE to Release
         shell: pwsh
