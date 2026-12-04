@@ -29,24 +29,27 @@ public sealed class AudioDeviceInfo
     public required string Title { get; init; }
     public required string Subtitle { get; init; }
     public bool IsDefault { get; init; }
+    public bool IsDefaultCommunications { get; init; }
     public bool IsFavorite { get; init; }
     public DeviceStatus Status { get; init; }
     public bool SupportsLoudnessEq { get; init; }
     public bool IsLoudnessEqEnabled { get; init; }
-    
 
     public bool IsActive => Status == DeviceStatus.Active;
     public bool CanEnable => Status == DeviceStatus.Disabled;
-    public bool CanOpenSettings => Status != DeviceStatus.NotPresent;
     public bool HasSubtitle => !string.IsNullOrEmpty(Subtitle);
     public string LoudnessTooltip => IsLoudnessEqEnabled
-        ? "Выравнивание громкости: Вкл"
-        : "Выравнивание громкости: Выкл";
+        ? Loc.Instance.LoudnessOnTooltip
+        : Loc.Instance.LoudnessOffTooltip;
+    public string CommsTooltip => Loc.Instance.CommsDeviceTooltip;
+    public string DisableTooltip => Loc.Instance.DisableDeviceTooltip;
+    public string EnableTooltip => Loc.Instance.EnableDeviceTooltip;
+    public string FavoriteTooltip => Loc.Instance.FavoriteTooltip;
     public string StatusBadge => Status switch
     {
-        DeviceStatus.Disabled => "Откл.",
-        DeviceStatus.Unplugged => "Нет связи",
-        DeviceStatus.NotPresent => "Нет связи",
+        DeviceStatus.Disabled => Loc.Instance.StatusDisabled,
+        DeviceStatus.Unplugged => Loc.Instance.StatusOffline,
+        DeviceStatus.NotPresent => Loc.Instance.StatusOffline,
         _ => string.Empty
     };
 }
@@ -59,7 +62,6 @@ public sealed record DeviceGroups(
 public sealed record MasterVolumeInfo(
     string? DeviceId,
     string DeviceTitle,
-    string DeviceSubtitle,
     int VolumePercent,
     bool IsMuted,
     bool HasDevice);
@@ -102,7 +104,6 @@ public sealed class AudioManager : IDisposable
     private static readonly Guid IID_IAudioSessionManager2 = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
     private static readonly Guid IID_IAudioSystemEffectsPropertyStore = new("302ae7f9-d7e0-43e4-971b-1f8293613d2a");
 
-    // Стандартные CLSID Microsoft WMALFXGFXDSP APO (SFX/LFX и MFX/GFX)
     private static readonly Guid CLSID_WMALFX = new("62dc1a93-ae24-464c-a43e-452f824c4250");
     private static readonly Guid CLSID_WMAGFX = new("637c490d-eee3-4c0a-973f-371958802da2");
 
@@ -112,14 +113,12 @@ public sealed class AudioManager : IDisposable
         pid = 14
     };
 
-    // PKEY_AudioEndpoint_Disable_SysFx (0 = эффекты разрешены, 1 = все эффекты отключены)
     private static readonly PROPERTYKEY PKEY_DisableSysFx = new()
     {
         fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"),
         pid = 5
     };
 
-    // Выравнивание громкости (Windows 10/11 WMALFXGFXDSP)
     private static readonly PROPERTYKEY PKEY_LoudnessEq = new()
     {
         fmtid = new Guid("fc52a749-4be9-4510-896e-966ba6525980"),
@@ -132,12 +131,13 @@ public sealed class AudioManager : IDisposable
         pid = 4
     };
 
-    // Альтернативный ключ (часть драйверов Realtek APO)
     private static readonly PROPERTYKEY PKEY_LoudnessEqAlt = new()
     {
         fmtid = new Guid("e0a941a0-88a2-4df5-8d6b-dd20bb06e8fb"),
         pid = 4
     };
+
+    private static readonly Lazy<PinnedWavBuffer> TestChimeBuffer = new(() => new PinnedWavBuffer(GenerateStereoChimeWav()));
 
     private readonly IMMDeviceEnumerator _enumerator;
     private readonly NotificationClient _notificationClient;
@@ -158,16 +158,20 @@ public sealed class AudioManager : IDisposable
     public static bool IsValidEndpointId(string? deviceId) =>
         !string.IsNullOrEmpty(deviceId) && EndpointIdRegex.IsMatch(deviceId);
 
-    #region Devices, Switching, Enable/Disable & Loudness Equalization (Win 10 / Win 11)
+    #region Devices, Switching, Communications, Power & Immediate Loudness Equalization
 
-    public DeviceGroups GetDeviceGroups(EDataFlow flow, IDictionary<string, FavoriteEntry> favorites)
+    public DeviceGroups GetDeviceGroups(
+        EDataFlow flow,
+        IDictionary<string, FavoriteEntry> favorites,
+        IReadOnlyList<string>? customOrder = null)
     {
         var active = new List<AudioDeviceInfo>();
         var offlineFavorites = new List<AudioDeviceInfo>();
         var otherDisabled = new List<AudioDeviceInfo>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        string? defaultId = GetDefaultDeviceId(flow);
+        string? defaultId = GetDefaultDeviceId(flow, ERole.eConsole);
+        string? commsId = GetDefaultDeviceId(flow, ERole.eCommunications);
 
         if (_enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_VISIBLE, out var collection) == 0 && collection != null)
         {
@@ -211,6 +215,7 @@ public sealed class AudioManager : IDisposable
                             Title = title,
                             Subtitle = subtitle,
                             IsDefault = status == DeviceStatus.Active && string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase),
+                            IsDefaultCommunications = status == DeviceStatus.Active && string.Equals(id, commsId, StringComparison.OrdinalIgnoreCase),
                             IsFavorite = isFav,
                             Status = status,
                             SupportsLoudnessEq = supportsLoudness,
@@ -246,16 +251,25 @@ public sealed class AudioManager : IDisposable
             offlineFavorites.Add(new AudioDeviceInfo
             {
                 Id = id,
-                Title = string.IsNullOrEmpty(entry.Title) ? "Устройство" : entry.Title,
+                Title = string.IsNullOrEmpty(entry.Title) ? Loc.Instance.DeviceFallback : entry.Title,
                 Subtitle = entry.Subtitle,
                 IsDefault = false,
+                IsDefaultCommunications = false,
                 IsFavorite = true,
                 Status = DeviceStatus.NotPresent
             });
         }
 
+        var orderLookup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (customOrder != null)
+        {
+            for (int i = 0; i < customOrder.Count; i++)
+                orderLookup.TryAdd(customOrder[i], i);
+        }
+
         active = active
-            .OrderByDescending(d => d.IsFavorite)
+            .OrderBy(d => orderLookup.TryGetValue(d.Id, out int idx) ? idx : int.MaxValue)
+            .ThenByDescending(d => d.IsFavorite)
             .ThenBy(d => d.Title, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
@@ -270,10 +284,11 @@ public sealed class AudioManager : IDisposable
         return new DeviceGroups(active, offlineFavorites, otherDisabled);
     }
 
-    public List<AudioDeviceInfo> GetActiveRenderDevices()
+    public List<AudioDeviceInfo> GetActiveRenderDevices(IReadOnlyList<string>? customOrder = null)
     {
         var result = new List<AudioDeviceInfo>();
-        string? defaultId = GetDefaultDeviceId(EDataFlow.eRender);
+        string? defaultId = GetDefaultDeviceId(EDataFlow.eRender, ERole.eConsole);
+        string? commsId = GetDefaultDeviceId(EDataFlow.eRender, ERole.eCommunications);
 
         if (_enumerator.EnumAudioEndpoints(EDataFlow.eRender, DEVICE_STATE_ACTIVE, out var collection) != 0 || collection == null)
             return result;
@@ -296,6 +311,7 @@ public sealed class AudioManager : IDisposable
                         Title = title,
                         Subtitle = subtitle,
                         IsDefault = string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase),
+                        IsDefaultCommunications = string.Equals(id, commsId, StringComparison.OrdinalIgnoreCase),
                         Status = DeviceStatus.Active
                     });
                 }
@@ -308,6 +324,18 @@ public sealed class AudioManager : IDisposable
         finally
         {
             Marshal.ReleaseComObject(collection);
+        }
+
+        if (customOrder is { Count: > 0 })
+        {
+            var lookup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < customOrder.Count; i++)
+                lookup.TryAdd(customOrder[i], i);
+
+            result = result
+                .OrderBy(d => lookup.TryGetValue(d.Id, out int idx) ? idx : int.MaxValue)
+                .ThenBy(d => d.Title, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
         }
 
         return result;
@@ -324,14 +352,30 @@ public sealed class AudioManager : IDisposable
             {
                 config.SetDefaultEndpoint(deviceId, ERole.eConsole);
                 config.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
-                config.SetDefaultEndpoint(deviceId, ERole.eCommunications);
             }
             else if (client is IPolicyConfigVista vistaConfig)
             {
                 vistaConfig.SetDefaultEndpoint(deviceId, ERole.eConsole);
                 vistaConfig.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
-                vistaConfig.SetDefaultEndpoint(deviceId, ERole.eCommunications);
             }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(client);
+        }
+    }
+
+    public void SetDefaultCommunicationsDevice(string deviceId)
+    {
+        if (!IsValidEndpointId(deviceId)) return;
+
+        var client = new PolicyConfigClient();
+        try
+        {
+            if (client is IPolicyConfig config)
+                config.SetDefaultEndpoint(deviceId, ERole.eCommunications);
+            else if (client is IPolicyConfigVista vistaConfig)
+                vistaConfig.SetDefaultEndpoint(deviceId, ERole.eCommunications);
         }
         finally
         {
@@ -369,7 +413,6 @@ public sealed class AudioManager : IDisposable
         {
             if (client is IPolicyConfig config)
             {
-                // Если глобально отключены аудиоэффекты Windows, выравнивание неактивно
                 if (TryGetFxProperty(config, deviceId, PKEY_DisableSysFx, out var disablePv))
                 {
                     try
@@ -384,14 +427,12 @@ public sealed class AudioManager : IDisposable
                 }
             }
 
-            // 1. Windows 11: проверяем пер-эффектный User Store (IAudioSystemEffectsPropertyStore)
             foreach (var contextGuid in GetFxContextGuids(deviceId))
             {
                 if (TryReadUserFxLoudness(device, contextGuid, out bool enabledInUserStore))
                     return enabledInUserStore;
             }
 
-            // 2. Fallback: плоский FxProperties (Windows 10 / Realtek APO)
             if (client is IPolicyConfig flatConfig)
             {
                 if (TryGetFxProperty(flatConfig, deviceId, PKEY_LoudnessEq, out var pv))
@@ -437,26 +478,12 @@ public sealed class AudioManager : IDisposable
         bool anyUpdated = false;
         bool accessDenied = false;
 
-        // 1. Плоский FxProperties + снятие DisableSysFx через IPolicyConfig
         var client = new PolicyConfigClient();
         try
         {
+            // 1. Запись в плоский FxProperties (Windows 10 / Realtek APO)
             if (client is IPolicyConfig config)
             {
-                if (enable && TryGetFxProperty(config, deviceId, PKEY_DisableSysFx, out var disablePv))
-                {
-                    bool sysFxDisabled = disablePv.vt == VT_UI4 && disablePv.uintVal != 0;
-                    PropVariantClear(ref disablePv);
-
-                    if (sysFxDisabled)
-                    {
-                        var keyDisable = PKEY_DisableSysFx;
-                        var zeroPv = new PROPVARIANT { vt = VT_UI4, uintVal = 0 };
-                        int hrDisable = config.SetPropertyValue(deviceId, 1, ref keyDisable, ref zeroPv);
-                        if (hrDisable == E_ACCESSDENIED) return E_ACCESSDENIED;
-                    }
-                }
-
                 var keyMain = PKEY_LoudnessEq;
                 var mainPv = new PROPVARIANT { vt = VT_BOOL, boolVal = enable ? (short)-1 : (short)0 };
                 int hrFlat = config.SetPropertyValue(deviceId, 1, ref keyMain, ref mainPv);
@@ -491,36 +518,76 @@ public sealed class AudioManager : IDisposable
                     else if (hrAlt == E_ACCESSDENIED) accessDenied = true;
                 }
             }
+
+            // 2. Windows 11: запись в FxProperties\{instance-guid}\User через IAudioSystemEffectsPropertyStore
+            if (_enumerator.GetDevice(deviceId, out var device) == 0 && device != null)
+            {
+                try
+                {
+                    foreach (var contextGuid in GetFxContextGuids(deviceId))
+                    {
+                        int hrUser = WriteUserFxLoudness(device, contextGuid, enable);
+                        if (hrUser == 0)
+                            anyUpdated = true;
+                        else if (hrUser == E_ACCESSDENIED)
+                            accessDenied = true;
+                    }
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(device);
+                }
+            }
+
+            // 3. Немедленный перезапуск APO-графа на текущем устройстве без смены выхода
+            if (anyUpdated && client is IPolicyConfig reloadConfig)
+                ForceReloadAudioEffects(reloadConfig, deviceId);
         }
         finally
         {
             Marshal.ReleaseComObject(client);
         }
 
-        // 2. Windows 11: запись в FxProperties\{instance-guid}\User через IAudioSystemEffectsPropertyStore
-        if (_enumerator.GetDevice(deviceId, out var device) == 0 && device != null)
-        {
-            try
-            {
-                foreach (var contextGuid in GetFxContextGuids(deviceId))
-                {
-                    int hrUser = WriteUserFxLoudness(device, contextGuid, enable);
-                    if (hrUser == 0)
-                        anyUpdated = true;
-                    else if (hrUser == E_ACCESSDENIED)
-                        accessDenied = true;
-                }
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(device);
-            }
-        }
-
         if (accessDenied && !anyUpdated)
             return E_ACCESSDENIED;
 
         return anyUpdated ? 0 : (accessDenied ? E_ACCESSDENIED : -1);
+    }
+
+    private static void ForceReloadAudioEffects(IPolicyConfig config, string deviceId)
+    {
+        // Переключение PKEY_DisableSysFx 1 -> 0 заставляет AudioSrv пересобрать цепочку APO сразу
+        try
+        {
+            var keyDisable = PKEY_DisableSysFx;
+            var offPv = new PROPVARIANT { vt = VT_UI4, uintVal = 1 };
+            var onPv = new PROPVARIANT { vt = VT_UI4, uintVal = 0 };
+
+            if (config.SetPropertyValue(deviceId, 1, ref keyDisable, ref offPv) == 0)
+            {
+                Thread.Sleep(25);
+                config.SetPropertyValue(deviceId, 1, ref keyDisable, ref onPv);
+            }
+        }
+        catch { }
+
+        // Повторное применение текущего формата обновляет активный аудиопоток без переключения устройства
+        IntPtr devFormat = IntPtr.Zero;
+        IntPtr mixFormat = IntPtr.Zero;
+        try
+        {
+            if (config.GetDeviceFormat(deviceId, 0, out devFormat) == 0 && devFormat != IntPtr.Zero)
+            {
+                config.GetMixFormat(deviceId, out mixFormat);
+                config.SetDeviceFormat(deviceId, devFormat, mixFormat);
+            }
+        }
+        catch { }
+        finally
+        {
+            if (devFormat != IntPtr.Zero) Marshal.FreeCoTaskMem(devFormat);
+            if (mixFormat != IntPtr.Zero) Marshal.FreeCoTaskMem(mixFormat);
+        }
     }
 
     private static List<Guid> GetFxContextGuids(string deviceId)
@@ -533,7 +600,6 @@ public sealed class AudioManager : IDisposable
         if (!Guid.TryParse(rawEndpoint, out Guid endpointGuid))
             return result;
 
-        // Строгий формат {xxxxxxxx-...} исключает подмену пути реестра
         string regPath = $@"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{endpointGuid:B}\FxProperties";
 
         try
@@ -541,7 +607,6 @@ public sealed class AudioManager : IDisposable
             using var fxKey = Registry.LocalMachine.OpenSubKey(regPath, writable: false);
             if (fxKey != null)
             {
-                // Приоритет — подпапки с веткой User (Win 11 effect-instance stores)
                 foreach (string subName in fxKey.GetSubKeyNames())
                 {
                     if (!Guid.TryParse(subName, out Guid g) || !seen.Add(g))
@@ -555,7 +620,6 @@ public sealed class AudioManager : IDisposable
                         result.Add(g);
                 }
 
-                // Также собираем CLSID зарегистрированных на устройстве APO
                 foreach (string valName in fxKey.GetValueNames())
                 {
                     if (!valName.StartsWith("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},", StringComparison.OrdinalIgnoreCase))
@@ -604,16 +668,8 @@ public sealed class AudioManager : IDisposable
                 {
                     try
                     {
-                        if (pv.vt == VT_BOOL)
-                        {
-                            enabled = pv.boolVal != 0;
-                            return true;
-                        }
-                        if (pv.vt == VT_UI4)
-                        {
-                            enabled = pv.uintVal != 0;
-                            return true;
-                        }
+                        if (pv.vt == VT_BOOL) { enabled = pv.boolVal != 0; return true; }
+                        if (pv.vt == VT_UI4) { enabled = pv.uintVal != 0; return true; }
                     }
                     finally
                     {
@@ -728,17 +784,17 @@ public sealed class AudioManager : IDisposable
 
     #endregion
 
-    #region Master Volume
+    #region Master Volume & Stereo Test Sound
 
-public MasterVolumeInfo GetMasterVolume()
+    public MasterVolumeInfo GetMasterVolume()
     {
         if (_enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eConsole, out var device) != 0 || device == null)
-            return new MasterVolumeInfo(null, "Нет активного устройства", string.Empty, 0, true, false);
+            return new MasterVolumeInfo(null, Loc.Instance.NoActiveDeviceShort, 0, true, false);
 
         try
         {
             device.GetId(out string id);
-            var (title, subtitle) = SplitDeviceName(GetFriendlyName(device));
+            var (title, _) = SplitDeviceName(GetFriendlyName(device));
             Guid iid = IID_IAudioEndpointVolume;
             if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioEndpointVolume vol)
             {
@@ -746,7 +802,7 @@ public MasterVolumeInfo GetMasterVolume()
                 {
                     vol.GetMasterVolumeLevelScalar(out float scalar);
                     vol.GetMute(out bool muted);
-                    return new MasterVolumeInfo(id, title, subtitle, (int)Math.Round(scalar * 100f), muted, true);
+                    return new MasterVolumeInfo(id, title, (int)Math.Round(scalar * 100f), muted, true);
                 }
                 finally
                 {
@@ -754,7 +810,7 @@ public MasterVolumeInfo GetMasterVolume()
                 }
             }
 
-            return new MasterVolumeInfo(id, title, subtitle, 0, false, false);
+            return new MasterVolumeInfo(id, title, 0, false, false);
         }
         finally
         {
@@ -789,6 +845,41 @@ public MasterVolumeInfo GetMasterVolume()
         }
     }
 
+    public int AdjustMasterVolume(int deltaPercent)
+    {
+        if (_enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eConsole, out var device) != 0 || device == null)
+            return 0;
+
+        try
+        {
+            Guid iid = IID_IAudioEndpointVolume;
+            if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioEndpointVolume vol)
+            {
+                try
+                {
+                    vol.GetMasterVolumeLevelScalar(out float scalar);
+                    vol.GetMute(out bool muted);
+                    int next = Math.Clamp((int)Math.Round(scalar * 100f) + deltaPercent, 0, 100);
+                    Guid ctx = Guid.Empty;
+                    vol.SetMasterVolumeLevelScalar(next / 100f, ref ctx);
+                    if (muted && deltaPercent > 0 && next > 0)
+                        vol.SetMute(false, ref ctx);
+                    return next;
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(vol);
+                }
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(device);
+        }
+
+        return 0;
+    }
+
     public void SetMasterMute(bool muted)
     {
         if (_enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eConsole, out var device) != 0 || device == null)
@@ -813,6 +904,102 @@ public MasterVolumeInfo GetMasterVolume()
         finally
         {
             Marshal.ReleaseComObject(device);
+        }
+    }
+
+    public static void PlayTestSound()
+    {
+        try
+        {
+            PlaySound(IntPtr.Zero, IntPtr.Zero, 0);
+            PlaySound(TestChimeBuffer.Value.Pointer, IntPtr.Zero, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        }
+        catch { }
+    }
+
+    private static byte[] GenerateStereoChimeWav()
+    {
+        const int sampleRate = 44100;
+        const int channels = 2;
+        const int bitsPerSample = 16;
+        const double durationSec = 0.72;
+        int totalSamples = (int)(sampleRate * durationSec);
+        int dataBytes = totalSamples * channels * (bitsPerSample / 8);
+
+        using var ms = new MemoryStream(44 + dataBytes);
+        using var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
+
+        bw.Write("RIFF".ToCharArray());
+        bw.Write(36 + dataBytes);
+        bw.Write("WAVE".ToCharArray());
+        bw.Write("fmt ".ToCharArray());
+        bw.Write(16);
+        bw.Write((short)1);
+        bw.Write((short)channels);
+        bw.Write(sampleRate);
+        bw.Write(sampleRate * channels * (bitsPerSample / 8));
+        bw.Write((short)(channels * (bitsPerSample / 8)));
+        bw.Write((short)bitsPerSample);
+        bw.Write("data".ToCharArray());
+        bw.Write(dataBytes);
+
+        // Мягкий стерео-сигнал: левый канал (C5) -> правый канал (E5) -> центр (G5)
+        for (int i = 0; i < totalSamples; i++)
+        {
+            double t = (double)i / sampleRate;
+            double left = 0.0;
+            double right = 0.0;
+
+            if (t <= 0.34)
+            {
+                double env = Math.Sin(Math.Min(1.0, t / 0.015) * Math.PI * 0.5) * Math.Exp(-t * 10.5);
+                double tone = Math.Sin(2 * Math.PI * 523.25 * t) * 0.7 + Math.Sin(2 * Math.PI * 1046.5 * t) * 0.25;
+                left += tone * env * 0.42;
+                right += tone * env * 0.08;
+            }
+
+            if (t >= 0.16 && t <= 0.54)
+            {
+                double lt = t - 0.16;
+                double env = Math.Sin(Math.Min(1.0, lt / 0.015) * Math.PI * 0.5) * Math.Exp(-lt * 10.0);
+                double tone = Math.Sin(2 * Math.PI * 659.25 * lt) * 0.7 + Math.Sin(2 * Math.PI * 1318.5 * lt) * 0.25;
+                left += tone * env * 0.08;
+                right += tone * env * 0.42;
+            }
+
+            if (t >= 0.32)
+            {
+                double lt = t - 0.32;
+                double env = Math.Sin(Math.Min(1.0, lt / 0.015) * Math.PI * 0.5) * Math.Exp(-lt * 8.5);
+                double tone = Math.Sin(2 * Math.PI * 783.99 * lt) * 0.65 + Math.Sin(2 * Math.PI * 1567.98 * lt) * 0.2;
+                left += tone * env * 0.32;
+                right += tone * env * 0.32;
+            }
+
+            short sL = (short)(Math.Clamp(left, -1.0, 1.0) * short.MaxValue);
+            short sR = (short)(Math.Clamp(right, -1.0, 1.0) * short.MaxValue);
+            bw.Write(sL);
+            bw.Write(sR);
+        }
+
+        return ms.ToArray();
+    }
+
+    private sealed class PinnedWavBuffer
+    {
+        private readonly GCHandle _handle;
+        public IntPtr Pointer { get; }
+
+        public PinnedWavBuffer(byte[] data)
+        {
+            _handle = GCHandle.Alloc(data, GCHandleType.Pinned);
+            Pointer = _handle.AddrOfPinnedObject();
+        }
+
+        ~PinnedWavBuffer()
+        {
+            if (_handle.IsAllocated)
+                _handle.Free();
         }
     }
 
@@ -886,7 +1073,7 @@ public MasterVolumeInfo GetMasterVolume()
 
                                     if (isSystem)
                                     {
-                                        name = "Системные звуки";
+                                        name = Loc.Instance.SystemSounds;
                                     }
                                     else
                                     {
@@ -930,7 +1117,9 @@ public MasterVolumeInfo GetMasterVolume()
             string? routedName = null;
             if (!string.IsNullOrEmpty(routedId))
             {
-                routedName = deviceNameMap.TryGetValue(routedId, out var friendly) ? friendly : "Отключено";
+                routedName = deviceNameMap.TryGetValue(routedId, out var friendly)
+                    ? friendly
+                    : Loc.Instance.DisconnectedRoute;
             }
 
             list.Add(new AppSessionSnapshot(
@@ -1092,7 +1281,7 @@ public MasterVolumeInfo GetMasterVolume()
             }
             catch
             {
-                name = $"Процесс {pid}";
+                name = $"{Loc.Instance.ProcessPrefix} {pid}";
             }
         }
 
@@ -1155,9 +1344,9 @@ public MasterVolumeInfo GetMasterVolume()
         }
     }
 
-    private string? GetDefaultDeviceId(EDataFlow flow)
+    private string? GetDefaultDeviceId(EDataFlow flow, ERole role)
     {
-        if (_enumerator.GetDefaultAudioEndpoint(flow, ERole.eConsole, out var device) != 0 || device == null)
+        if (_enumerator.GetDefaultAudioEndpoint(flow, role, out var device) != 0 || device == null)
             return null;
 
         try
@@ -1174,19 +1363,19 @@ public MasterVolumeInfo GetMasterVolume()
     private static string GetFriendlyName(IMMDevice device)
     {
         if (device.OpenPropertyStore(STGM_READ, out var store) != 0 || store == null)
-            return "Неизвестное устройство";
+            return Loc.Instance.UnknownDevice;
 
         try
         {
             var key = PKEY_Device_FriendlyName;
             if (store.GetValue(ref key, out var pv) != 0)
-                return "Неизвестное устройство";
+                return Loc.Instance.UnknownDevice;
 
             try
             {
                 return pv.vt == VT_LPWSTR && pv.pwszVal != IntPtr.Zero
-                    ? Marshal.PtrToStringUni(pv.pwszVal) ?? "Неизвестное устройство"
-                    : "Неизвестное устройство";
+                    ? Marshal.PtrToStringUni(pv.pwszVal) ?? Loc.Instance.UnknownDevice
+                    : Loc.Instance.UnknownDevice;
             }
             finally
             {
@@ -1235,6 +1424,12 @@ public MasterVolumeInfo GetMasterVolume()
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint SHGFI_ICON = 0x000000100;
     private const uint SHGFI_SMALLICON = 0x000000001;
+    private const uint SND_ASYNC = 0x0001;
+    private const uint SND_NODEFAULT = 0x0002;
+    private const uint SND_MEMORY = 0x0004;
+
+    [DllImport("winmm.dll", SetLastError = true)]
+    private static extern bool PlaySound(IntPtr pszSound, IntPtr hmod, uint fdwSound);
 
     [DllImport("ole32.dll")]
     private static extern int PropVariantClear(ref PROPVARIANT pvar);

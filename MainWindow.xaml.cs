@@ -2,10 +2,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -19,97 +17,215 @@ public partial class MainWindow : Window
 {
     private const double BaseInnerWidth = 350.0;
     private const double OuterShadowMargin = 20.0;
+    private const double SettingsPopupBaseWidth = 256.0;
     private const double MinUiScale = 0.8;
     private const double MaxUiScale = 1.8;
+    private const string DeviceDragFormat = "AudioSwitch.MainDeviceId";
 
     private readonly AppSettings _settings;
     private readonly ObservableCollection<AppSessionVm> _appSessions = new();
     private readonly DispatcherTimer _mixerTimer;
 
     private AudioManager? _audioManager;
+    private TrayIconHost? _trayIconHost;
+    private TrayFlyoutWindow? _trayFlyout;
     private Action? _devicesChangedHandler;
     private EDataFlow _currentDeviceFlow = EDataFlow.eRender;
+
     private bool _isUpdatingUi;
     private bool _masterMuted;
     private bool _manualHeightOverride;
+    private bool _isExplicitExit;
+    private bool _runtimeInitialized;
+    private bool _pendingPopupScaleUpdate;
+    private bool _isDraggingDevice;
+    private Point _dragStartPoint;
+    private AudioDeviceInfo? _dragDevice;
     private double _uiScale = 1.0;
-    private string? _masterDeviceTitle;
-    private string? _masterDeviceSubtitle;
+    private double _popupScale = 1.0;
     private DateTime _settingsPopupClosedAt = DateTime.MinValue;
 
-    private static readonly SolidColorBrush ActiveSliderBrush = new((Color)ColorConverter.ConvertFromString("#10B981"));
-    private static readonly SolidColorBrush MutedSliderBrush = new((Color)ColorConverter.ConvertFromString("#52525B"));
+    public AudioManager? AudioManagerInstance => _audioManager;
+    public AppSettings Settings => _settings;
 
-    internal static readonly Geometry SpeakerOnGeometry = Geometry.Parse(
-        "M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 15.5,8.5 A 5,5 0 0 1 15.5,15.5 M 18.5,5.5 A 9,9 0 0 1 18.5,18.5");
-    internal static readonly Geometry SpeakerOffGeometry = Geometry.Parse(
-        "M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 16,9 L 21,15 M 21,9 L 16,15");
-
-    public MainWindow()
+    public MainWindow(AppSettings settings)
     {
-        _settings = SettingsStore.Load();
+        _settings = settings;
         _isUpdatingUi = true;
         InitializeComponent();
-        Icon = CreateMegaphoneIcon();
+        Icon = IconAssets.CreateMegaphoneImageSource();
 
         AppsList.ItemsSource = _appSessions;
         ApplyTabSelection(_settings.LastTab);
+        SyncSettingsControls();
 
         double initialScale = Math.Clamp(_settings.UiScale, MinUiScale, MaxUiScale);
         ScaleSlider.Value = Math.Round(initialScale * 100);
         ApplyUiScale(initialScale, clampToMonitor: false);
+        _popupScale = _uiScale;
+        SettingsPopupScaleTransform.ScaleX = _popupScale;
+        SettingsPopupScaleTransform.ScaleY = _popupScale;
         _isUpdatingUi = false;
 
         _mixerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _mixerTimer.Tick += (_, _) =>
         {
-            if (TabMixer.IsChecked == true && WindowState != WindowState.Minimized && Mouse.LeftButton != MouseButtonState.Pressed)
+            if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized && Mouse.LeftButton != MouseButtonState.Pressed)
                 RefreshMixer();
         };
     }
 
-    #region Vector App Icon (Белый мегафон в чёрном круге)
+    #region Runtime Initialization, Tray & Single-Instance Activation
 
-    private static ImageSource CreateMegaphoneIcon()
+    public void InitializeRuntime()
     {
-        var group = new DrawingGroup();
+        if (_runtimeInitialized) return;
+        _runtimeInitialized = true;
 
-        group.Children.Add(new GeometryDrawing(
-            Brushes.Black,
-            null,
-            new EllipseGeometry(new Point(128, 128), 120, 120)));
+        _audioManager = new AudioManager();
+        _devicesChangedHandler = () => Dispatcher.BeginInvoke(OnSystemAudioChanged);
+        _audioManager.DevicesChanged += _devicesChangedHandler;
 
-        var roundPen20 = new Pen(Brushes.White, 20)
+        ThemeManager.ThemeChanged += OnThemeChanged;
+        Loc.Instance.LanguageChanged += OnLanguageChanged;
+
+        ProcessStartupElevatedCommand();
+
+        _trayFlyout = new TrayFlyoutWindow(this);
+        _trayIconHost = new TrayIconHost(Dispatcher);
+        _trayIconHost.LeftClick += OnTrayLeftClick;
+        _trayIconHost.RightClick += OnTrayRightClick;
+        _trayIconHost.MiddleOrDoubleClick += ShowMainWindow;
+        _trayIconHost.WheelSteps += OnTrayWheelSteps;
+
+        UpdateTrayTooltip();
+        _mixerTimer.Start();
+    }
+
+    public void ShowMainWindow()
+    {
+        _trayFlyout?.HideFlyout();
+
+        if (!IsVisible)
+            Show();
+
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+
+        Activate();
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+            SetForegroundWindow(hwnd);
+
+        RefreshCurrentView();
+    }
+
+    public void HandleExitApplication()
+    {
+        if (_isExplicitExit) return;
+        _isExplicitExit = true;
+
+        _mixerTimer.Stop();
+        SaveWindowPosition();
+        SettingsStore.Save(_settings);
+
+        ThemeManager.ThemeChanged -= OnThemeChanged;
+        Loc.Instance.LanguageChanged -= OnLanguageChanged;
+
+        if (_trayFlyout != null)
         {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round
-        };
-        var roundPen18 = new Pen(Brushes.White, 18)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round
-        };
-
-        group.Children.Add(new GeometryDrawing(null, roundPen20, new LineGeometry(new Point(60, 114), new Point(60, 138))));
-
-        var cone = new StreamGeometry();
-        using (var ctx = cone.Open())
-        {
-            ctx.BeginFigure(new Point(64, 104), true, true);
-            ctx.LineTo(new Point(182, 62), true, false);
-            ctx.LineTo(new Point(182, 190), true, false);
-            ctx.LineTo(new Point(64, 148), true, false);
+            _trayFlyout.HideFlyout();
+            _trayFlyout.Close();
+            _trayFlyout = null;
         }
-        cone.Freeze();
-        group.Children.Add(new GeometryDrawing(Brushes.White, null, cone));
 
-        group.Children.Add(new GeometryDrawing(null, roundPen18, new LineGeometry(new Point(184, 66), new Point(184, 186))));
-        group.Children.Add(new GeometryDrawing(null, roundPen18, new LineGeometry(new Point(84, 144), new Point(96, 188))));
+        if (_trayIconHost != null)
+        {
+            _trayIconHost.LeftClick -= OnTrayLeftClick;
+            _trayIconHost.RightClick -= OnTrayRightClick;
+            _trayIconHost.MiddleOrDoubleClick -= ShowMainWindow;
+            _trayIconHost.WheelSteps -= OnTrayWheelSteps;
+            _trayIconHost.Dispose();
+            _trayIconHost = null;
+        }
 
-        group.Freeze();
-        var image = new DrawingImage(group);
-        image.Freeze();
-        return image;
+        if (_audioManager != null)
+        {
+            if (_devicesChangedHandler != null)
+                _audioManager.DevicesChanged -= _devicesChangedHandler;
+            _audioManager.Dispose();
+            _audioManager = null;
+        }
+
+        if (IsVisible)
+            Close();
+
+        Application.Current.Shutdown();
+    }
+
+    private void OnTrayLeftClick() => ToggleTrayFlyout(TrayFlyoutMode.Mixer);
+    private void OnTrayRightClick() => ToggleTrayFlyout(TrayFlyoutMode.Audio);
+
+    private void ToggleTrayFlyout(TrayFlyoutMode mode)
+    {
+        if (_trayFlyout == null || _trayIconHost == null) return;
+
+        // Повторный клик по той же кнопке закрывает меню, а не открывает его заново
+        bool justClosedSameMode = !_trayFlyout.IsVisible
+                                  && _trayFlyout.LastMode == mode
+                                  && (DateTime.UtcNow - _trayFlyout.LastDeactivatedAt).TotalMilliseconds < 240;
+        if (justClosedSameMode)
+            return;
+
+        if (_trayFlyout.IsVisible && _trayFlyout.LastMode == mode)
+        {
+            _trayFlyout.HideFlyout();
+            return;
+        }
+
+        TrayIconHost.RECT? rect = _trayIconHost.TryGetIconScreenRect(out var r) ? r : null;
+        _trayFlyout.OpenFlyout(mode, _uiScale, rect);
+    }
+
+    private void OnTrayWheelSteps(int steps)
+    {
+        if (_audioManager == null) return;
+
+        _audioManager.AdjustMasterVolume(steps * 2);
+        UpdateTrayTooltip();
+
+        if (IsVisible && TabMixer.IsChecked == true)
+            RefreshMixer();
+
+        if (_trayFlyout?.IsVisible == true)
+            _trayFlyout.RefreshContent(reposition: false);
+    }
+
+    private void OnSystemAudioChanged()
+    {
+        UpdateTrayTooltip();
+
+        if (IsVisible)
+            RefreshCurrentView();
+
+        if (_trayFlyout?.IsVisible == true)
+            _trayFlyout.RefreshContent(reposition: false);
+    }
+
+    public void NotifyExternalAudioChange()
+    {
+        UpdateTrayTooltip();
+        if (IsVisible && TabMixer.IsChecked == true)
+            RefreshMixer();
+    }
+
+    private void UpdateTrayTooltip()
+    {
+        if (_audioManager == null || _trayIconHost == null) return;
+
+        var master = _audioManager.GetMasterVolume();
+        string level = master.IsMuted ? Loc.Instance.MutedLabel : $"{master.VolumePercent}%";
+        _trayIconHost.UpdateTooltip($"AudioSwitch — {master.DeviceTitle}: {level}");
     }
 
     #endregion
@@ -132,38 +248,32 @@ public partial class MainWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         ApplyUiScale(_uiScale, clampToMonitor: true);
-
-        _audioManager = new AudioManager();
-        _devicesChangedHandler = () => Dispatcher.BeginInvoke(RefreshCurrentView);
-        _audioManager.DevicesChanged += _devicesChangedHandler;
-
-        ProcessStartupElevatedCommand();
-
         RefreshCurrentView();
-        _mixerTimer.Start();
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         SaveWindowPosition();
         SettingsStore.Save(_settings);
-    }
 
-    private void Window_Closed(object? sender, EventArgs e)
-    {
-        _mixerTimer.Stop();
-        if (_audioManager != null)
+        if (!_isExplicitExit && _settings.MinimizeToTrayOnClose)
         {
-            if (_devicesChangedHandler != null)
-                _audioManager.DevicesChanged -= _devicesChangedHandler;
-            _audioManager.Dispose();
-            _audioManager = null;
+            e.Cancel = true;
+            SettingsPopup.IsOpen = false;
+            Hide();
+            return;
+        }
+
+        if (!_isExplicitExit)
+        {
+            e.Cancel = true;
+            HandleExitApplication();
         }
     }
 
     private void SaveWindowPosition()
     {
-        if (WindowState != WindowState.Normal) return;
+        if (!IsLoaded || !IsVisible || WindowState != WindowState.Normal) return;
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out var rect))
         {
@@ -217,9 +327,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ApplySettingsPopupScale()
+    {
+        _pendingPopupScaleUpdate = false;
+        _popupScale = _uiScale;
+        SettingsPopupScaleTransform.ScaleX = _popupScale;
+        SettingsPopupScaleTransform.ScaleY = _popupScale;
+
+        if (SettingsPopup.IsOpen)
+            UpdateSettingsPopupOffset();
+    }
+
+    private void UpdateSettingsPopupOffset()
+    {
+        double scaledPopupWidth = SettingsPopupBaseWidth * _popupScale;
+        SettingsPopup.HorizontalOffset = Math.Max(4, MainCardBorder.ActualWidth - scaledPopupWidth - 4);
+        SettingsPopup.VerticalOffset = Math.Round(48 * _uiScale) + 4;
+    }
+
     private void AutoStretchWindowHeight(double desiredWindowHeight)
     {
-        if (_manualHeightOverride || WindowState != WindowState.Normal)
+        if (_manualHeightOverride || !IsLoaded || WindowState != WindowState.Normal)
             return;
 
         var work = GetCurrentMonitorWorkAreaDip();
@@ -266,7 +394,7 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region Navigation & Refresh
+    #region Navigation, Refresh, Theme & Language
 
     private void ApplyTabSelection(string? tabKey)
     {
@@ -292,6 +420,44 @@ public partial class MainWindow : Window
                 DevicesView.Visibility = Visibility.Collapsed;
                 break;
         }
+    }
+
+    private void SyncSettingsControls()
+    {
+        ThemeAutoBtn.IsChecked = _settings.Theme == "Auto";
+        ThemeDarkBtn.IsChecked = _settings.Theme == "Dark";
+        ThemeLightBtn.IsChecked = _settings.Theme == "Light";
+        ThemeViceBtn.IsChecked = _settings.Theme == "ViceCity";
+
+        LangRuBtn.IsChecked = !string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
+        LangEnBtn.IsChecked = string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
+
+        MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
+        AutostartCheck.IsEnabled = StartupManager.CanRegister;
+        AutostartCheck.IsChecked = StartupManager.IsEnabled();
+    }
+
+    private void OnThemeChanged()
+    {
+        foreach (var app in _appSessions)
+            app.NotifyThemeOrLanguageChanged();
+
+        if (IsVisible && TabMixer.IsChecked == true)
+            RefreshMixer();
+
+        _trayFlyout?.RefreshIfVisible(_uiScale);
+    }
+
+    private void OnLanguageChanged()
+    {
+        foreach (var app in _appSessions)
+            app.NotifyThemeOrLanguageChanged();
+
+        UpdateTrayTooltip();
+        if (IsVisible)
+            RefreshCurrentView();
+
+        _trayFlyout?.RefreshIfVisible(_uiScale);
     }
 
     private void Tab_Checked(object sender, RoutedEventArgs e)
@@ -347,7 +513,8 @@ public partial class MainWindow : Window
     {
         if (_audioManager == null) return;
 
-        var groups = _audioManager.GetDeviceGroups(_currentDeviceFlow, _settings.Favorites);
+        var order = _currentDeviceFlow == EDataFlow.eCapture ? _settings.CaptureOrder : _settings.RenderOrder;
+        var groups = _audioManager.GetDeviceGroups(_currentDeviceFlow, _settings.Favorites, order);
 
         ActiveDevicesList.ItemsSource = groups.Active;
         NoActiveDevicesText.Visibility = groups.Active.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -357,7 +524,7 @@ public partial class MainWindow : Window
 
         OtherDisabledList.ItemsSource = groups.OtherDisabled;
         DisabledExpander.Visibility = groups.OtherDisabled.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DisabledHeaderText.Text = $"Отключённые ({groups.OtherDisabled.Count})";
+        DisabledHeaderText.Text = Loc.Instance.FormatDisabledHeader(groups.OtherDisabled.Count);
 
         StretchForDevices();
     }
@@ -391,17 +558,18 @@ public partial class MainWindow : Window
         {
             var master = _audioManager.GetMasterVolume();
             _masterMuted = master.IsMuted;
-            _masterDeviceTitle = master.HasDevice ? master.DeviceTitle : null;
-            _masterDeviceSubtitle = master.HasDevice ? master.DeviceSubtitle : null;
 
             MasterDeviceName.Text = master.DeviceTitle;
-            MasterSettingsBtn.Visibility = master.HasDevice ? Visibility.Visible : Visibility.Collapsed;
-            MasterPercentText.Text = master.IsMuted ? "Выкл" : $"{master.VolumePercent}%";
+            MasterPercentText.Text = master.IsMuted ? Loc.Instance.MutedLabel : $"{master.VolumePercent}%";
             MasterSlider.Value = master.VolumePercent;
-            MasterSlider.Foreground = master.IsMuted ? MutedSliderBrush : ActiveSliderBrush;
-            MasterMuteIcon.Data = master.IsMuted ? SpeakerOffGeometry : SpeakerOnGeometry;
+            MasterSlider.Foreground = master.IsMuted
+                ? ThemeManager.GetBrush("TextSubtleBrush")
+                : ThemeManager.GetBrush("AccentBrush");
+            MasterMuteIcon.Data = master.IsMuted
+                ? IconAssets.SpeakerOffGeometry
+                : IconAssets.SpeakerOnGeometry;
 
-            var activeOutputs = _audioManager.GetActiveRenderDevices();
+            var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
             var snapshots = _audioManager.GetAppSessions(activeOutputs);
 
             var aliveKeys = new HashSet<uint>(snapshots.Select(s => s.ProcessId));
@@ -444,22 +612,28 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region Settings Popup & Scale Slider
+    #region Settings Popup, Scale Slider (deferred), Theme, Language, Tray & Autostart
 
     private void GeneralSettings_Click(object sender, RoutedEventArgs e)
     {
         if ((DateTime.UtcNow - _settingsPopupClosedAt).TotalMilliseconds < 200)
             return;
 
-        const double popupWidth = 228;
-        SettingsPopup.HorizontalOffset = Math.Max(4, MainCardBorder.ActualWidth - popupWidth - 4);
-        SettingsPopup.VerticalOffset = Math.Round(48 * _uiScale) + 4;
+        _isUpdatingUi = true;
+        SyncSettingsControls();
+        _isUpdatingUi = false;
+
+        ApplySettingsPopupScale();
+        UpdateSettingsPopupOffset();
         SettingsPopup.IsOpen = true;
     }
 
     private void SettingsPopup_Closed(object? sender, EventArgs e)
     {
         _settingsPopupClosedAt = DateTime.UtcNow;
+        if (_pendingPopupScaleUpdate)
+            ApplySettingsPopupScale();
+
         SaveWindowPosition();
         SettingsStore.Save(_settings);
     }
@@ -470,6 +644,34 @@ public partial class MainWindow : Window
 
         _manualHeightOverride = false;
         ApplyUiScale(e.NewValue / 100.0, clampToMonitor: true);
+
+        // Не масштабируем саму панель настроек, пока зажата ЛКМ — иначе ползунок уедет из-под курсора
+        if (Mouse.LeftButton == MouseButtonState.Pressed)
+        {
+            _pendingPopupScaleUpdate = true;
+        }
+        else
+        {
+            ApplySettingsPopupScale();
+            _trayFlyout?.RefreshIfVisible(_uiScale);
+            SettingsStore.Save(_settings);
+        }
+    }
+
+    private void ScaleSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
+        CommitDeferredPopupScale();
+
+    private void ScaleSlider_DragCompleted(object sender, DragCompletedEventArgs e) =>
+        CommitDeferredPopupScale();
+
+    private void CommitDeferredPopupScale()
+    {
+        if (!_pendingPopupScaleUpdate) return;
+
+        ApplySettingsPopupScale();
+        _trayFlyout?.RefreshIfVisible(_uiScale);
+        SaveWindowPosition();
+        SettingsStore.Save(_settings);
     }
 
     private void ScaleReset_Click(object sender, RoutedEventArgs e)
@@ -480,8 +682,51 @@ public partial class MainWindow : Window
         _isUpdatingUi = false;
 
         ApplyUiScale(1.0, clampToMonitor: true);
+        ApplySettingsPopupScale();
+        _trayFlyout?.RefreshIfVisible(_uiScale);
         SaveWindowPosition();
         SettingsStore.Save(_settings);
+    }
+
+    private void TestSound_Click(object sender, RoutedEventArgs e) => AudioManager.PlayTestSound();
+
+    private void Theme_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || sender is not RadioButton { Tag: string mode }) return;
+
+        _settings.Theme = ThemeManager.NormalizeMode(mode);
+        SettingsStore.Save(_settings);
+        ThemeManager.SetTheme(_settings.Theme);
+    }
+
+    private void Language_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || sender is not RadioButton { Tag: string lang }) return;
+
+        _settings.Language = string.Equals(lang, "EN", StringComparison.OrdinalIgnoreCase) ? "EN" : "RU";
+        SettingsStore.Save(_settings);
+        Loc.Instance.SetLanguage(_settings.Language);
+    }
+
+    private void MinimizeToTray_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+
+        _settings.MinimizeToTrayOnClose = MinimizeToTrayCheck.IsChecked == true;
+        SettingsStore.Save(_settings);
+    }
+
+    private void Autostart_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+
+        bool target = AutostartCheck.IsChecked == true;
+        if (!StartupManager.SetEnabled(target))
+        {
+            _isUpdatingUi = true;
+            AutostartCheck.IsChecked = StartupManager.IsEnabled();
+            _isUpdatingUi = false;
+        }
     }
 
     private void OpenClassicSounds_Click(object sender, RoutedEventArgs e)
@@ -499,23 +744,51 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region User Actions — Devices, Favorites, Power, Loudness & Device Settings
+    #region Shared Device Actions (MainWindow + TrayFlyoutWindow) & Drag-Reorder
 
-    private void Device_Click(object sender, RoutedEventArgs e)
+    public void HandleSelectDefaultDevice(string deviceId)
     {
         if (_audioManager == null) return;
-        if (sender is Button { DataContext: AudioDeviceInfo device } && device.IsActive && !device.IsDefault)
-        {
-            _audioManager.SetDefaultDevice(device.Id);
-            RefreshDevices();
-        }
+        _audioManager.SetDefaultDevice(deviceId);
+        UpdateTrayTooltip();
+        if (IsVisible) RefreshCurrentView();
     }
 
-    private void Favorite_Click(object sender, RoutedEventArgs e)
+    public void HandleSelectCommsDevice(string deviceId)
     {
-        if (sender is not Button { DataContext: AudioDeviceInfo device })
-            return;
+        if (_audioManager == null) return;
+        _audioManager.SetDefaultCommunicationsDevice(deviceId);
+        if (IsVisible) RefreshCurrentView();
+    }
 
+    public void HandleToggleLoudness(AudioDeviceInfo device)
+    {
+        if (_audioManager == null) return;
+        bool nextState = !device.IsLoudnessEqEnabled;
+        int hr = _audioManager.SetLoudnessEqualization(device.Id, nextState);
+        if (hr == AudioManager.E_ACCESSDENIED)
+        {
+            RestartElevatedForAction("loudness", device.Id, nextState ? "1" : "0");
+            return;
+        }
+        if (IsVisible) RefreshCurrentView();
+    }
+
+    public void HandleSetDeviceEnabled(AudioDeviceInfo device, bool enabled)
+    {
+        if (_audioManager == null) return;
+        int hr = _audioManager.SetDeviceEnabled(device.Id, enabled);
+        if (hr == AudioManager.E_ACCESSDENIED)
+        {
+            RestartElevatedForAction("visibility", device.Id, enabled ? "1" : "0");
+            return;
+        }
+        UpdateTrayTooltip();
+        if (IsVisible) RefreshCurrentView();
+    }
+
+    public void HandleToggleFavorite(AudioDeviceInfo device, EDataFlow flow)
+    {
         if (_settings.Favorites.ContainsKey(device.Id))
         {
             _settings.Favorites.Remove(device.Id);
@@ -526,72 +799,155 @@ public partial class MainWindow : Window
             {
                 Title = device.Title,
                 Subtitle = device.Subtitle,
-                Flow = _currentDeviceFlow
+                Flow = flow
             };
         }
 
         SettingsStore.Save(_settings);
-        RefreshDevices();
+        if (IsVisible) RefreshCurrentView();
+    }
+
+    public void HandleReorderActiveDevice(EDataFlow flow, string draggedId, string targetId)
+    {
+        if (_audioManager == null) return;
+        if (!AudioManager.IsValidEndpointId(draggedId) || !AudioManager.IsValidEndpointId(targetId)) return;
+
+        var orderList = flow == EDataFlow.eCapture ? _settings.CaptureOrder : _settings.RenderOrder;
+        var currentActive = _audioManager.GetDeviceGroups(flow, _settings.Favorites, orderList).Active;
+        var ids = currentActive.Select(d => d.Id).ToList();
+
+        int fromIdx = ids.FindIndex(id => string.Equals(id, draggedId, StringComparison.OrdinalIgnoreCase));
+        int toIdx = ids.FindIndex(id => string.Equals(id, targetId, StringComparison.OrdinalIgnoreCase));
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx)
+            return;
+
+        string moving = ids[fromIdx];
+        ids.RemoveAt(fromIdx);
+        ids.Insert(toIdx, moving);
+
+        // Сохраняем обновлённый порядок, оставляя в хвосте временно отключённые устройства
+        var merged = new List<string>(ids);
+        foreach (string oldId in orderList)
+        {
+            if (!merged.Any(x => string.Equals(x, oldId, StringComparison.OrdinalIgnoreCase)))
+                merged.Add(oldId);
+        }
+
+        if (flow == EDataFlow.eCapture)
+            _settings.CaptureOrder = merged;
+        else
+            _settings.RenderOrder = merged;
+
+        SettingsStore.Save(_settings);
+        if (IsVisible) RefreshCurrentView();
+    }
+
+    private void Device_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AudioDeviceInfo device } && device.IsActive && !device.IsDefault)
+            HandleSelectDefaultDevice(device.Id);
+    }
+
+    private void CommsDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AudioDeviceInfo device } && device.IsActive)
+            HandleSelectCommsDevice(device.Id);
+    }
+
+    private void Favorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AudioDeviceInfo device })
+            HandleToggleFavorite(device, _currentDeviceFlow);
     }
 
     private void EnableDevice_Click(object sender, RoutedEventArgs e)
     {
-        if (_audioManager == null || sender is not Button { DataContext: AudioDeviceInfo device })
-            return;
-
-        int hr = _audioManager.SetDeviceEnabled(device.Id, true);
-        if (hr == AudioManager.E_ACCESSDENIED)
-        {
-            RestartElevatedForAction("visibility", device.Id, "1");
-            return;
-        }
-        RefreshDevices();
+        if (sender is Button { DataContext: AudioDeviceInfo device })
+            HandleSetDeviceEnabled(device, true);
     }
 
     private void DisableDevice_Click(object sender, RoutedEventArgs e)
     {
-        if (_audioManager == null || sender is not Button { DataContext: AudioDeviceInfo device })
-            return;
-
-        int hr = _audioManager.SetDeviceEnabled(device.Id, false);
-        if (hr == AudioManager.E_ACCESSDENIED)
-        {
-            RestartElevatedForAction("visibility", device.Id, "0");
-            return;
-        }
-        RefreshDevices();
+        if (sender is Button { DataContext: AudioDeviceInfo device })
+            HandleSetDeviceEnabled(device, false);
     }
 
     private void Loudness_Click(object sender, RoutedEventArgs e)
     {
-        if (_audioManager == null || sender is not Button { DataContext: AudioDeviceInfo device })
-            return;
+        if (sender is Button { DataContext: AudioDeviceInfo device })
+            HandleToggleLoudness(device);
+    }
 
-        bool nextState = !device.IsLoudnessEqEnabled;
-        int hr = _audioManager.SetLoudnessEqualization(device.Id, nextState);
-        if (hr == AudioManager.E_ACCESSDENIED)
+    private void DeviceCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsInsideActionButton(e.OriginalSource as DependencyObject))
         {
-            RestartElevatedForAction("loudness", device.Id, nextState ? "1" : "0");
+            _dragDevice = null;
             return;
         }
-        RefreshDevices();
+
+        if (sender is FrameworkElement { DataContext: AudioDeviceInfo device } && device.IsActive)
+        {
+            _dragStartPoint = e.GetPosition(this);
+            _dragDevice = device;
+        }
     }
 
-    private void DeviceSettings_Click(object sender, RoutedEventArgs e)
+    private void DeviceCard_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (sender is not Button { DataContext: AudioDeviceInfo device })
+        if (e.LeftButton != MouseButtonState.Pressed || _dragDevice == null || _isDraggingDevice)
             return;
 
-        _ = OpenDevicePropertiesAsync(device.Title, device.Subtitle, _currentDeviceFlow);
-    }
-
-    private void MasterSettings_Click(object sender, RoutedEventArgs e)
-    {
-        if (string.IsNullOrEmpty(_masterDeviceTitle))
+        Point pos = e.GetPosition(this);
+        if (Math.Abs(pos.X - _dragStartPoint.X) < 7 && Math.Abs(pos.Y - _dragStartPoint.Y) < 7)
             return;
 
-        _ = OpenDevicePropertiesAsync(_masterDeviceTitle, _masterDeviceSubtitle ?? string.Empty, EDataFlow.eRender);
+        string dragId = _dragDevice.Id;
+        _dragDevice = null;
+        _isDraggingDevice = true;
+        try
+        {
+            var data = new DataObject(DeviceDragFormat, dragId);
+            DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            _isDraggingDevice = false;
+        }
     }
+
+    private void DeviceCard_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DeviceDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void DeviceCard_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DeviceDragFormat)) return;
+        if (e.Data.GetData(DeviceDragFormat) is not string draggedId) return;
+        if (sender is not FrameworkElement { DataContext: AudioDeviceInfo target }) return;
+
+        if (!string.Equals(draggedId, target.Id, StringComparison.OrdinalIgnoreCase))
+            HandleReorderActiveDevice(_currentDeviceFlow, draggedId, target.Id);
+
+        e.Handled = true;
+    }
+
+    private static bool IsInsideActionButton(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is Button { Tag: "ActionBtn" })
+                return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    #endregion
+
+    #region System Panels & Safe UAC Elevation
 
     private static void OpenClassicSoundPanel(int tabIndex)
     {
@@ -621,179 +977,6 @@ public partial class MainWindow : Window
             });
         }
         catch { }
-    }
-
-    private static Task OpenDevicePropertiesAsync(string title, string subtitle, EDataFlow flow)
-    {
-        int tabIndex = flow == EDataFlow.eCapture ? 1 : 0;
-        OpenClassicSoundPanel(tabIndex);
-
-        return Task.Run(() =>
-        {
-            try
-            {
-                var sw = Stopwatch.StartNew();
-                while (sw.ElapsedMilliseconds < 2800)
-                {
-                    if (TryOpenPropertiesInMmsys(title, subtitle))
-                        return;
-
-                    Thread.Sleep(100);
-                }
-            }
-            catch { }
-        });
-    }
-
-    private static bool TryOpenPropertiesInMmsys(string title, string subtitle)
-    {
-        var dialogs = AutomationElement.RootElement.FindAll(
-            TreeScope.Children,
-            new PropertyCondition(AutomationElement.ClassNameProperty, "#32770"));
-
-        foreach (AutomationElement dlg in dialogs)
-        {
-            if (!IsRundllProcess(dlg.Current.ProcessId))
-                continue;
-
-            var tabControl = dlg.FindFirst(
-                TreeScope.Children,
-                new PropertyCondition(AutomationElement.ClassNameProperty, "SysTabControl32"));
-            if (tabControl == null)
-                continue;
-
-            var subPages = dlg.FindAll(
-                TreeScope.Children,
-                new PropertyCondition(AutomationElement.ClassNameProperty, "#32770"));
-
-            foreach (AutomationElement page in subPages)
-            {
-                var listView = page.FindFirst(
-                    TreeScope.Children,
-                    new PropertyCondition(AutomationElement.ClassNameProperty, "SysListView32"));
-                if (listView == null)
-                    continue;
-
-                var items = listView.FindAll(
-                    TreeScope.Children,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
-                if (items.Count == 0)
-                    return false;
-
-                AutomationElement? bestMatch = null;
-                foreach (AutomationElement item in items)
-                {
-                    var texts = CollectItemTexts(item);
-                    bool titleMatches = texts.Any(t =>
-                        t.Equals(title, StringComparison.CurrentCultureIgnoreCase) ||
-                        t.Contains(title, StringComparison.CurrentCultureIgnoreCase));
-
-                    if (!titleMatches)
-                        continue;
-
-                    bestMatch ??= item;
-
-                    if (string.IsNullOrEmpty(subtitle) || texts.Any(t =>
-                            t.Equals(subtitle, StringComparison.CurrentCultureIgnoreCase) ||
-                            t.Contains(subtitle, StringComparison.CurrentCultureIgnoreCase)))
-                    {
-                        bestMatch = item;
-                        break;
-                    }
-                }
-
-                if (bestMatch == null)
-                    return true;
-
-                if (bestMatch.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scrollObj) &&
-                    scrollObj is ScrollItemPattern scrollPattern)
-                {
-                    try { scrollPattern.ScrollIntoView(); } catch { }
-                }
-
-                if (bestMatch.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selObj) &&
-                    selObj is SelectionItemPattern selPattern)
-                {
-                    selPattern.Select();
-                    Thread.Sleep(60);
-                }
-
-                var propsBtn = FindPropertiesButton(page);
-                if (propsBtn != null &&
-                    propsBtn.TryGetCurrentPattern(InvokePattern.Pattern, out object invObj) &&
-                    invObj is InvokePattern invPattern)
-                {
-                    invPattern.Invoke();
-                }
-
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static List<string> CollectItemTexts(AutomationElement item)
-    {
-        var texts = new List<string>();
-        string rootName = item.Current.Name;
-        if (!string.IsNullOrWhiteSpace(rootName))
-            texts.Add(rootName.Trim());
-
-        var children = item.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition);
-        foreach (AutomationElement child in children)
-        {
-            string name = child.Current.Name;
-            if (!string.IsNullOrWhiteSpace(name))
-                texts.Add(name.Trim());
-        }
-
-        return texts;
-    }
-
-    private static AutomationElement? FindPropertiesButton(AutomationElement tabPage)
-    {
-        var buttons = tabPage.FindAll(
-            TreeScope.Children,
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-
-        AutomationElement? rightmostEnabled = null;
-        double maxRight = double.NegativeInfinity;
-
-        foreach (AutomationElement btn in buttons)
-        {
-            if (!btn.Current.IsEnabled)
-                continue;
-
-            string cleanName = (btn.Current.Name ?? string.Empty).Replace("&", string.Empty).Trim();
-            if (cleanName.Contains("Свойства", StringComparison.CurrentCultureIgnoreCase) ||
-                cleanName.Contains("Properties", StringComparison.CurrentCultureIgnoreCase))
-            {
-                return btn;
-            }
-
-            var rect = btn.Current.BoundingRectangle;
-            if (!rect.IsEmpty && rect.Right > maxRight)
-            {
-                maxRight = rect.Right;
-                rightmostEnabled = btn;
-            }
-        }
-
-        return rightmostEnabled;
-    }
-
-    private static bool IsRundllProcess(int pid)
-    {
-        try
-        {
-            using var proc = Process.GetProcessById(pid);
-            return proc.ProcessName.Equals("rundll32", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     private void ProcessStartupElevatedCommand()
@@ -854,7 +1037,7 @@ public partial class MainWindow : Window
         try
         {
             Process.Start(psi);
-            Application.Current.Shutdown();
+            HandleExitApplication();
         }
         catch (Win32Exception)
         {
@@ -871,8 +1054,9 @@ public partial class MainWindow : Window
         if (_isUpdatingUi || _audioManager == null) return;
 
         int percent = (int)Math.Round(e.NewValue);
-        MasterPercentText.Text = _masterMuted ? "Выкл" : $"{percent}%";
+        MasterPercentText.Text = _masterMuted ? Loc.Instance.MutedLabel : $"{percent}%";
         _audioManager.SetMasterVolume(percent);
+        UpdateTrayTooltip();
     }
 
     private void MasterMute_Click(object sender, RoutedEventArgs e)
@@ -880,6 +1064,7 @@ public partial class MainWindow : Window
         if (_audioManager == null) return;
         _audioManager.SetMasterMute(!_masterMuted);
         RefreshMixer();
+        UpdateTrayTooltip();
     }
 
     private void OnAppVolumeChangedByUser(AppSessionVm vm, int percent)
@@ -902,20 +1087,20 @@ public partial class MainWindow : Window
         if (_audioManager == null || sender is not Button btn || btn.DataContext is not AppSessionVm vm)
             return;
 
-        var activeOutputs = _audioManager.GetActiveRenderDevices();
+        var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
         var menu = new ContextMenu
         {
-            Style = (Style)FindResource("DarkContextMenuStyle"),
+            Style = (Style)Application.Current.FindResource("DarkContextMenuStyle"),
             PlacementTarget = btn,
             Placement = PlacementMode.Bottom,
             LayoutTransform = new ScaleTransform(_uiScale, _uiScale)
         };
 
-        var itemStyle = (Style)FindResource("DarkMenuItemStyle");
+        var itemStyle = (Style)Application.Current.FindResource("DarkMenuItemStyle");
 
         var defaultItem = new MenuItem
         {
-            Header = "По умолчанию",
+            Header = Loc.Instance.DefaultOption,
             IsChecked = !vm.HasCustomRoute,
             Style = itemStyle
         };
@@ -930,7 +1115,7 @@ public partial class MainWindow : Window
         {
             menu.Items.Add(new Separator
             {
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#262630")),
+                Background = ThemeManager.GetBrush("DividerBrush"),
                 Margin = new Thickness(6, 3, 6, 3)
             });
 
@@ -1012,134 +1197,8 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     #endregion
-}
-
-public sealed class AppSessionVm : INotifyPropertyChanged
-{
-    private static readonly SolidColorBrush ActiveBrush = new((Color)ColorConverter.ConvertFromString("#10B981"));
-    private static readonly SolidColorBrush MutedBrush = new((Color)ColorConverter.ConvertFromString("#52525B"));
-
-    private readonly Action<AppSessionVm, int> _onUserVolumeChange;
-    private bool _suppressCallback;
-
-    private string _name = string.Empty;
-    private int _volume;
-    private bool _isMuted;
-    private ImageSource? _icon;
-    private string? _routedDeviceId;
-    private string? _routedDeviceName;
-
-    public uint ProcessId { get; }
-    public bool IsSystemSounds { get; }
-    public bool CanRoute => !IsSystemSounds;
-
-    public string Name
-    {
-        get => _name;
-        private set { if (_name != value) { _name = value; OnPropertyChanged(); OnPropertyChanged(nameof(Initial)); } }
-    }
-
-    public string Initial => string.IsNullOrEmpty(Name) ? "?" : Name[..1].ToUpperInvariant();
-
-    public ImageSource? Icon
-    {
-        get => _icon;
-        private set { if (_icon != value) { _icon = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasNoIcon)); } }
-    }
-
-    public bool HasNoIcon => Icon == null;
-
-    public int Volume
-    {
-        get => _volume;
-        set
-        {
-            int clamped = Math.Clamp(value, 0, 100);
-            if (_volume == clamped) return;
-            _volume = clamped;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(PercentText));
-            if (!_suppressCallback)
-                _onUserVolumeChange(this, clamped);
-        }
-    }
-
-    public bool IsMuted
-    {
-        get => _isMuted;
-        private set
-        {
-            if (_isMuted == value) return;
-            _isMuted = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(MuteIconGeometry));
-            OnPropertyChanged(nameof(PercentText));
-            OnPropertyChanged(nameof(SliderBrush));
-        }
-    }
-
-    public string? RoutedDeviceId
-    {
-        get => _routedDeviceId;
-        private set
-        {
-            if (_routedDeviceId == value) return;
-            _routedDeviceId = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasCustomRoute));
-            OnPropertyChanged(nameof(RouteTooltip));
-        }
-    }
-
-    public string? RoutedDeviceName
-    {
-        get => _routedDeviceName;
-        private set
-        {
-            if (_routedDeviceName == value) return;
-            _routedDeviceName = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(RouteTooltip));
-        }
-    }
-
-    public bool HasCustomRoute => !string.IsNullOrEmpty(RoutedDeviceId);
-    public string RouteTooltip => HasCustomRoute
-        ? $"Вывод: {RoutedDeviceName} (кликните, чтобы изменить)"
-        : "Вывод: По умолчанию (кликните, чтобы выбрать устройство)";
-
-    public Geometry MuteIconGeometry => IsMuted ? MainWindow.SpeakerOffGeometry : MainWindow.SpeakerOnGeometry;
-    public string PercentText => IsMuted ? "Выкл" : $"{Volume}%";
-    public Brush SliderBrush => IsMuted ? MutedBrush : ActiveBrush;
-
-    public AppSessionVm(AppSessionSnapshot snap, Action<AppSessionVm, int> onUserVolumeChange)
-    {
-        ProcessId = snap.ProcessId;
-        IsSystemSounds = snap.IsSystemSounds;
-        _onUserVolumeChange = onUserVolumeChange;
-        UpdateFromSystem(snap);
-    }
-
-    public void UpdateFromSystem(AppSessionSnapshot snap)
-    {
-        _suppressCallback = true;
-        try
-        {
-            Name = snap.Name;
-            Icon = snap.Icon;
-            Volume = snap.VolumePercent;
-            IsMuted = snap.IsMuted;
-            RoutedDeviceId = snap.RoutedDeviceId;
-            RoutedDeviceName = snap.RoutedDeviceName;
-        }
-        finally
-        {
-            _suppressCallback = false;
-        }
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }

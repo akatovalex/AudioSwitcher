@@ -1,0 +1,80 @@
+using System.ComponentModel;
+
+namespace AudioSwitch;
+
+public sealed class Loc : INotifyPropertyChanged
+{
+    public static Loc Instance { get; } = new();
+
+    private bool _isEn;
+
+    public string CurrentLanguage => _isEn ? "EN" : "RU";
+    public bool IsEnglish => _isEn;
+
+    public event Action? LanguageChanged;
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public void SetLanguage(string? lang)
+    {
+        bool nextEn = string.Equals(lang, "EN", StringComparison.OrdinalIgnoreCase);
+        if (_isEn == nextEn)
+            return;
+
+        _isEn = nextEn;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+        LanguageChanged?.Invoke();
+    }
+
+    public string TabMixer => _isEn ? "Mixer" : "Микшер";
+    public string TabAudio => _isEn ? "Audio" : "Аудио";
+    public string TabMicrophones => _isEn ? "Microphones" : "Микрофоны";
+
+    public string ApplicationsHeader => _isEn ? "APPLICATIONS" : "ПРИЛОЖЕНИЯ";
+    public string OfflineFavoritesHeader => _isEn ? "FAVORITES · OFFLINE" : "ИЗБРАННЫЕ · НЕАКТИВНЫ";
+    public string DisabledTitle => _isEn ? "Disabled" : "Отключённые";
+    public string NoAppsText => _isEn ? "No active audio sessions" : "Нет активных аудиосессий";
+    public string NoActiveDevicesText => _isEn ? "No active devices" : "Нет активных устройств";
+    public string NoActiveDeviceShort => _isEn ? "No active device" : "Нет активного устройства";
+    public string UnknownDevice => _isEn ? "Unknown device" : "Неизвестное устройство";
+    public string DeviceFallback => _isEn ? "Device" : "Устройство";
+    public string SystemSounds => _isEn ? "System Sounds" : "Системные звуки";
+    public string ProcessPrefix => _isEn ? "Process" : "Процесс";
+
+    public string StatusDisabled => _isEn ? "Off" : "Откл.";
+    public string StatusOffline => _isEn ? "Offline" : "Нет связи";
+    public string MutedLabel => _isEn ? "Mute" : "Выкл";
+    public string DefaultOption => _isEn ? "Default" : "По умолчанию";
+    public string DisconnectedRoute => _isEn ? "Disconnected" : "Отключено";
+
+    public string SettingsTooltip => _isEn ? "Settings" : "Настройки";
+    public string MinimizeTooltip => _isEn ? "Minimize" : "Свернуть";
+    public string CloseTooltip => _isEn ? "Close" : "Закрыть";
+    public string CommsDeviceTooltip => _isEn ? "Default communication device" : "Устройство связи по умолчанию";
+    public string LoudnessOnTooltip => _isEn ? "Loudness Equalization: On" : "Выравнивание громкости: Вкл";
+    public string LoudnessOffTooltip => _isEn ? "Loudness Equalization: Off" : "Выравнивание громкости: Выкл";
+    public string DisableDeviceTooltip => _isEn ? "Disable device" : "Отключить устройство";
+    public string EnableDeviceTooltip => _isEn ? "Enable device" : "Включить устройство";
+    public string FavoriteTooltip => _isEn ? "Favorite" : "Избранное";
+    public string ResetScaleTooltip => _isEn ? "Reset scale to 100%" : "Сбросить масштаб на 100%";
+
+    public string FontsAndIcons => _isEn ? "Fonts & icons" : "Шрифты и иконки";
+    public string TestSound => _isEn ? "Test sound" : "Проверить звук";
+    public string ThemeLabel => _isEn ? "Theme" : "Тема";
+    public string ThemeAuto => _isEn ? "Auto" : "Авто";
+    public string ThemeDark => _isEn ? "Dark" : "Тёмная";
+    public string ThemeLight => _isEn ? "Light" : "Светлая";
+    public string ThemeViceCity => "Vice City";
+    public string LanguageLabel => _isEn ? "Language" : "Язык";
+    public string MinimizeToTray => _isEn ? "Minimize to tray on close" : "В трей при закрытии";
+    public string AutostartWindows => _isEn ? "Start with Windows" : "Автозапуск с Windows";
+    public string ClassicSounds => _isEn ? "Sound Panel" : "Звуки";
+    public string WindowsSoundSettings => _isEn ? "Sound Settings" : "Параметры звука";
+    public string ExitLabel => _isEn ? "Exit" : "Выход";
+
+    public string FormatDisabledHeader(int count) => $"{DisabledTitle} ({count})";
+
+    public string FormatRouteTooltip(string? routedDeviceName) =>
+        string.IsNullOrEmpty(routedDeviceName)
+            ? (_isEn ? "Output: Default (click to select device)" : "Вывод: По умолчанию (кликните, чтобы выбрать устройство)")
+            : (_isEn ? $"Output: {routedDeviceName} (click to change)" : $"Вывод: {routedDeviceName} (кликните, чтобы изменить)");
+}

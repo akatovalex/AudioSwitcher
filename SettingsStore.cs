@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace AudioSwitch;
 
@@ -16,13 +17,19 @@ public sealed class AppSettings
     public int? WindowY { get; set; }
     public string LastTab { get; set; } = "Mixer";
     public double UiScale { get; set; } = 1.0;
+    public string Theme { get; set; } = "Auto";
+    public string Language { get; set; } = "RU";
+    public bool MinimizeToTrayOnClose { get; set; } = true;
     public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> RenderOrder { get; set; } = new();
+    public List<string> CaptureOrder { get; set; } = new();
 }
 
 public static class SettingsStore
 {
     private const long MaxSettingsFileBytes = 512 * 1024;
     private const int MaxFavoritesCount = 100;
+    private const int MaxOrderEntries = 100;
 
     private static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -52,6 +59,8 @@ public static class SettingsStore
             data.UiScale = double.IsFinite(data.UiScale)
                 ? Math.Clamp(Math.Round(data.UiScale, 2), 0.8, 1.8)
                 : 1.0;
+            data.Theme = ThemeManager.NormalizeMode(data.Theme);
+            data.Language = string.Equals(data.Language, "EN", StringComparison.OrdinalIgnoreCase) ? "EN" : "RU";
 
             var cleanFavorites = new Dictionary<string, FavoriteEntry>(StringComparer.OrdinalIgnoreCase);
             if (data.Favorites != null)
@@ -73,6 +82,8 @@ public static class SettingsStore
             }
 
             data.Favorites = cleanFavorites;
+            data.RenderOrder = SanitizeOrderList(data.RenderOrder);
+            data.CaptureOrder = SanitizeOrderList(data.CaptureOrder);
             return data;
         }
         catch
@@ -96,9 +107,90 @@ public static class SettingsStore
         catch { }
     }
 
+    private static List<string> SanitizeOrderList(List<string>? source)
+    {
+        var result = new List<string>();
+        if (source == null) return result;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in source)
+        {
+            if (result.Count >= MaxOrderEntries) break;
+            if (AudioManager.IsValidEndpointId(id) && seen.Add(id))
+                result.Add(id);
+        }
+        return result;
+    }
+
     private static string Truncate(string? value, int maxLen)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
         return value.Length <= maxLen ? value : value[..maxLen];
+    }
+}
+
+public static class StartupManager
+{
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string AppValueName = "AudioSwitch";
+
+    public static bool CanRegister => GetSafeExePath() != null;
+
+    public static bool IsEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+            if (key?.GetValue(AppValueName) is not string raw || string.IsNullOrWhiteSpace(raw))
+                return false;
+
+            string trimmed = raw.Trim();
+            string? currentExe = GetSafeExePath();
+            if (currentExe == null)
+                return false;
+
+            return string.Equals(trimmed, $"\"{currentExe}\" --tray", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, $"\"{currentExe}\"", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool SetEnabled(bool enable)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            if (key == null) return false;
+
+            if (!enable)
+            {
+                key.DeleteValue(AppValueName, throwOnMissingValue: false);
+                return true;
+            }
+
+            string? exePath = GetSafeExePath();
+            if (exePath == null) return false;
+
+            // Путь строго в кавычках — защита от Unquoted Path Hijacking
+            key.SetValue(AppValueName, $"\"{exePath}\" --tray", RegistryValueKind.String);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? GetSafeExePath()
+    {
+        string? path = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)) return null;
+        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+        if (Path.GetFileName(path).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!File.Exists(path)) return null;
+        return Path.GetFullPath(path);
     }
 }
