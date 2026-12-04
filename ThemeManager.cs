@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -29,6 +30,12 @@ public static class ThemeManager
         ApplyResolvedTheme();
     }
 
+    public static void RefreshIfSystemDriven()
+    {
+        if (_requestedMode is "Auto" or "Dynamic")
+            ApplyResolvedTheme();
+    }
+
     public static void Shutdown()
     {
         if (_subscribed)
@@ -39,15 +46,15 @@ public static class ThemeManager
     }
 
     public static string NormalizeMode(string? mode) =>
-        mode is "Auto" or "Dark" or "Light" or "ViceCity" ? mode : "Auto";
+        mode is "Auto" or "Dynamic" or "Dark" or "Light" or "ViceCity" ? mode : "Auto";
 
     public static Brush GetBrush(string key) =>
         Application.Current.Resources[key] as Brush ?? Brushes.Transparent;
 
     private static void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        if (_requestedMode != "Auto") return;
-        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color)
+        if (_requestedMode is not ("Auto" or "Dynamic")) return;
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.Desktop)
             Application.Current?.Dispatcher.BeginInvoke(ApplyResolvedTheme);
     }
 
@@ -65,26 +72,148 @@ public static class ThemeManager
         return false;
     }
 
+    private static Color ReadWindowsDynamicAccentColor()
+    {
+        // 1. Основной источник в Windows 10/11 (обновляется автоматически при смене обоев)
+        try
+        {
+            using var accentKey = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", writable: false);
+            if (accentKey?.GetValue("AccentColorMenu") is int abgrMenu)
+                return FromAbgr(unchecked((uint)abgrMenu));
+        }
+        catch { }
+
+        // 2. Резервный источник: DWM\AccentColor (ABGR)
+        try
+        {
+            using var dwmKey = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\DWM", writable: false);
+            if (dwmKey?.GetValue("AccentColor") is int abgrDwm)
+                return FromAbgr(unchecked((uint)abgrDwm));
+        }
+        catch { }
+
+        // 3. Резервный источник: Win32 DwmGetColorizationColor (ARGB)
+        try
+        {
+            if (DwmGetColorizationColor(out uint argb, out _) == 0)
+            {
+                return Color.FromRgb(
+                    (byte)((argb >> 16) & 0xFF),
+                    (byte)((argb >> 8) & 0xFF),
+                    (byte)(argb & 0xFF));
+            }
+        }
+        catch { }
+
+        return Color.FromRgb(0x10, 0xB9, 0x81);
+    }
+
+    private static Color FromAbgr(uint abgr) => Color.FromRgb(
+        (byte)(abgr & 0xFF),
+        (byte)((abgr >> 8) & 0xFF),
+        (byte)((abgr >> 16) & 0xFF));
+
     private static void ApplyResolvedTheme()
     {
-        string resolved = _requestedMode == "Auto"
-            ? (IsWindowsLightTheme() ? "Light" : "Dark")
-            : _requestedMode;
-
-        switch (resolved)
+        switch (_requestedMode)
         {
+            case "Dynamic":
+                ApplyDynamicPalette();
+                break;
             case "Light":
                 ApplyLightPalette();
                 break;
             case "ViceCity":
                 ApplyViceCityPalette();
                 break;
-            default:
+            case "Dark":
                 ApplyDarkPalette();
+                break;
+            default:
+                if (IsWindowsLightTheme())
+                    ApplyLightPalette();
+                else
+                    ApplyDarkPalette();
                 break;
         }
 
         ThemeChanged?.Invoke();
+    }
+
+    private static void ApplyDynamicPalette()
+    {
+        Color rawAccent = ReadWindowsDynamicAccentColor();
+        RgbToHsl(rawAccent, out double h, out double s, out double l);
+        double sat = Math.Clamp(s, 0.28, 0.88);
+        bool light = IsWindowsLightTheme();
+
+        if (light)
+        {
+            ApplyLightPalette();
+
+            Color accent = HslToRgb(h, sat, Math.Clamp(l, 0.34, 0.46));
+            Color accentText = HslToRgb(h, Math.Min(0.95, sat + 0.05), 0.32);
+            Color softBg = HslToRgb(h, sat * 0.55, 0.91);
+            Color softBorder = HslToRgb(h, sat * 0.55, 0.72);
+
+            SetBrushColor("WindowBgBrush", HslToRgb(h, sat * 0.18, 0.955));
+            SetBrushColor("WindowBorderBrush", HslToRgb(h, sat * 0.22, 0.83));
+            SetBrushColor("TopBarBgBrush", HslToRgb(h, sat * 0.12, 0.985));
+            SetBrushColor("TopBarBorderBrush", HslToRgb(h, sat * 0.18, 0.89));
+            SetBrushColor("PillTrackBgBrush", HslToRgb(h, sat * 0.22, 0.92));
+            SetBrushColor("CardBorderBrush", HslToRgb(h, sat * 0.18, 0.88));
+            SetBrushColor("CardHoverBgBrush", HslToRgb(h, sat * 0.22, 0.965));
+            SetBrushColor("CardHoverBorderBrush", HslToRgb(h, sat * 0.35, 0.78));
+            SetBrushColor("CardActiveBgBrush", HslToRgb(h, sat * 0.50, 0.93));
+            SetBrushColor("CardActiveBorderBrush", softBorder);
+            SetBrushColor("HoverSurfaceBrush", HslToRgb(h, sat * 0.24, 0.915));
+            SetBrushColor("SliderThumbStrokeBrush", accent);
+
+            SetBrushColor("AccentBrush", accent);
+            SetBrushColor("AccentSoftBgBrush", softBg);
+            SetBrushColor("AccentSoftBorderBrush", softBorder);
+            SetBrushColor("AccentTextBrush", accentText);
+            SetBrushColor("MeterBarBrush", Color.FromArgb(0x55, accent.R, accent.G, accent.B));
+        }
+        else
+        {
+            ApplyDarkPalette();
+
+            Color accent = HslToRgb(h, sat, Math.Clamp(l, 0.54, 0.66));
+            Color accentText = HslToRgb(h, sat, 0.72);
+            Color softBg = HslToRgb(h, sat * 0.45, 0.15);
+            Color softBorder = HslToRgb(h, sat * 0.55, 0.31);
+
+            SetBrushColor("WindowBgBrush", HslToRgb(h, sat * 0.24, 0.075));
+            SetBrushColor("WindowBorderBrush", HslToRgb(h, sat * 0.26, 0.18));
+            SetBrushColor("TopBarBgBrush", HslToRgb(h, sat * 0.26, 0.095));
+            SetBrushColor("TopBarBorderBrush", HslToRgb(h, sat * 0.24, 0.15));
+            SetBrushColor("PillTrackBgBrush", HslToRgb(h, sat * 0.24, 0.125));
+            SetBrushColor("PillActiveBgBrush", HslToRgb(h, sat * 0.34, 0.21));
+            SetBrushColor("CardBgBrush", HslToRgb(h, sat * 0.24, 0.11));
+            SetBrushColor("CardBorderBrush", HslToRgb(h, sat * 0.24, 0.17));
+            SetBrushColor("CardHoverBgBrush", HslToRgb(h, sat * 0.28, 0.145));
+            SetBrushColor("CardHoverBorderBrush", HslToRgb(h, sat * 0.34, 0.24));
+            SetBrushColor("CardActiveBgBrush", softBg);
+            SetBrushColor("CardActiveBorderBrush", softBorder);
+            SetBrushColor("OfflineCardBgBrush", HslToRgb(h, sat * 0.20, 0.085));
+            SetBrushColor("OfflineCardBorderBrush", HslToRgb(h, sat * 0.20, 0.145));
+            SetBrushColor("SubCardBgBrush", HslToRgb(h, sat * 0.22, 0.10));
+            SetBrushColor("SubCardBorderBrush", HslToRgb(h, sat * 0.22, 0.16));
+            SetBrushColor("PopupBgBrush", HslToRgb(h, sat * 0.26, 0.115));
+            SetBrushColor("PopupBorderBrush", HslToRgb(h, sat * 0.34, 0.23));
+            SetBrushColor("HoverSurfaceBrush", HslToRgb(h, sat * 0.28, 0.17));
+            SetBrushColor("DividerBrush", HslToRgb(h, sat * 0.22, 0.18));
+            SetBrushColor("SliderTrackBrush", HslToRgb(h, sat * 0.22, 0.19));
+
+            SetBrushColor("AccentBrush", accent);
+            SetBrushColor("AccentSoftBgBrush", softBg);
+            SetBrushColor("AccentSoftBorderBrush", softBorder);
+            SetBrushColor("AccentTextBrush", accentText);
+            SetBrushColor("MeterBarBrush", Color.FromArgb(0x66, accent.R, accent.G, accent.B));
+        }
     }
 
     private static void ApplyDarkPalette()
@@ -125,6 +254,7 @@ public static class ThemeManager
         SetBrush("AccentSoftBgBrush", "#142921");
         SetBrush("AccentSoftBorderBrush", "#1E4637");
         SetBrush("AccentTextBrush", "#34D399");
+        SetBrush("MeterBarBrush", "#6610B981");
 
         SetBrush("CommsAccentBrush", "#38BDF8");
         SetBrush("CommsSoftBgBrush", "#122330");
@@ -174,6 +304,7 @@ public static class ThemeManager
         SetBrush("AccentSoftBgBrush", "#D1FAE5");
         SetBrush("AccentSoftBorderBrush", "#6EE7B7");
         SetBrush("AccentTextBrush", "#047857");
+        SetBrush("MeterBarBrush", "#55059669");
 
         SetBrush("CommsAccentBrush", "#0284C7");
         SetBrush("CommsSoftBgBrush", "#E0F2FE");
@@ -223,6 +354,7 @@ public static class ThemeManager
         SetBrush("AccentSoftBgBrush", "#11334A");
         SetBrush("AccentSoftBorderBrush", "#00B8CC");
         SetBrush("AccentTextBrush", "#4DF7FF");
+        SetBrush("MeterBarBrush", "#7700F0FF");
 
         SetBrush("CommsAccentBrush", "#FF6EC7");
         SetBrush("CommsSoftBgBrush", "#421647");
@@ -234,10 +366,81 @@ public static class ThemeManager
         SetBrush("DangerAccentBrush", "#FF4D6D");
     }
 
-    private static void SetBrush(string key, string hex)
+    private static void SetBrush(string key, string hex) =>
+        SetBrushColor(key, (Color)ColorConverter.ConvertFromString(hex));
+
+    private static void SetBrushColor(string key, Color color)
     {
-        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        var brush = new SolidColorBrush(color);
         brush.Freeze();
         Application.Current.Resources[key] = brush;
     }
+
+    private static void RgbToHsl(Color c, out double h, out double s, out double l)
+    {
+        double r = c.R / 255.0;
+        double g = c.G / 255.0;
+        double b = c.B / 255.0;
+
+        double max = Math.Max(r, Math.Max(g, b));
+        double min = Math.Min(r, Math.Min(g, b));
+        l = (max + min) / 2.0;
+
+        if (Math.Abs(max - min) < 1e-6)
+        {
+            h = 0;
+            s = 0;
+            return;
+        }
+
+        double d = max - min;
+        s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
+
+        if (max == r)
+            h = (g - b) / d + (g < b ? 6.0 : 0.0);
+        else if (max == g)
+            h = (b - r) / d + 2.0;
+        else
+            h = (r - g) / d + 4.0;
+
+        h /= 6.0;
+    }
+
+    private static Color HslToRgb(double h, double s, double l)
+    {
+        h = ((h % 1.0) + 1.0) % 1.0;
+        s = Math.Clamp(s, 0.0, 1.0);
+        l = Math.Clamp(l, 0.0, 1.0);
+
+        if (s < 1e-6)
+        {
+            byte v = (byte)Math.Round(l * 255.0);
+            return Color.FromRgb(v, v, v);
+        }
+
+        double q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+        double p = 2.0 * l - q;
+
+        double r = HueToRgb(p, q, h + 1.0 / 3.0);
+        double g = HueToRgb(p, q, h);
+        double b = HueToRgb(p, q, h - 1.0 / 3.0);
+
+        return Color.FromRgb(
+            (byte)Math.Clamp(Math.Round(r * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round(g * 255.0), 0, 255),
+            (byte)Math.Clamp(Math.Round(b * 255.0), 0, 255));
+    }
+
+    private static double HueToRgb(double p, double q, double t)
+    {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
+        if (t < 0.5) return q;
+        if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        return p;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetColorizationColor(out uint pcrColorization, [MarshalAs(UnmanagedType.Bool)] out bool pfOpaqueBlend);
 }

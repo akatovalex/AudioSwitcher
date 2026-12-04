@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -12,11 +11,16 @@ public sealed class TrayIconHost : IDisposable
 {
     private const uint TrayIconId = 1001;
     private const uint WM_APP_TRAY = 0x8001;
+    private const uint WM_QUIT = 0x0012;
+    private const uint WM_SETTINGCHANGE = 0x001A;
+    private const uint WM_DISPLAYCHANGE = 0x007E;
+    private const uint WM_MOUSEMOVE = 0x0200;
     private const uint WM_LBUTTONUP = 0x0202;
     private const uint WM_LBUTTONDBLCLK = 0x0203;
     private const uint WM_RBUTTONUP = 0x0205;
     private const uint WM_MBUTTONUP = 0x0208;
     private const uint WM_MOUSEWHEEL = 0x020A;
+    private const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
 
     private const uint NIM_ADD = 0x00000000;
     private const uint NIM_MODIFY = 0x00000001;
@@ -27,17 +31,29 @@ public sealed class TrayIconHost : IDisposable
     private const uint NIF_MESSAGE = 0x00000001;
     private const uint NIF_ICON = 0x00000002;
     private const uint NIF_TIP = 0x00000004;
+    private const uint NIF_SHOWTIP = 0x00000080;
 
     private const int WH_MOUSE_LL = 14;
     private const int BI_RGB = 0;
+
+    private sealed class RectSnapshot(RECT rect)
+    {
+        public readonly RECT Value = rect;
+    }
 
     private readonly Dispatcher _dispatcher;
     private readonly HwndSource _hwndSource;
     private readonly IntPtr _hIcon;
     private readonly uint _taskbarCreatedMsg;
     private readonly LowLevelMouseProc _mouseHookProc;
+    private readonly Thread _hookThread;
+    private readonly ManualResetEventSlim _hookReady = new(false);
+
+    private volatile RectSnapshot? _cachedIconRect;
+    private uint _hookThreadId;
     private IntPtr _mouseHookHandle;
     private long _lastDoubleClickTick;
+    private long _lastRectRefreshTick;
     private string _currentTip = "AudioSwitch";
     private bool _disposed;
 
@@ -45,6 +61,7 @@ public sealed class TrayIconHost : IDisposable
     public event Action? RightClick;
     public event Action? MiddleOrDoubleClick;
     public event Action<int>? WheelSteps;
+    public event Action? SystemThemeOrWallpaperChanged;
 
     public TrayIconHost(Dispatcher dispatcher)
     {
@@ -65,21 +82,29 @@ public sealed class TrayIconHost : IDisposable
 
         _hIcon = CreateMegaphoneHIcon(32);
         AddIcon();
+        RefreshCachedIconRect(force: true);
 
         _mouseHookProc = MouseHookCallback;
-        using var proc = Process.GetCurrentProcess();
-        using var mod = proc.MainModule;
-        IntPtr hMod = mod != null ? GetModuleHandle(mod.ModuleName) : IntPtr.Zero;
-        _mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, _mouseHookProc, hMod, 0);
+        _hookThread = new Thread(HookThreadLoop)
+        {
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal,
+            Name = "TrayWheelHookThread"
+        };
+        _hookThread.Start();
+        _hookReady.Wait(500);
     }
 
     public void UpdateTooltip(string text)
     {
         if (_disposed) return;
-        _currentTip = text.Length > 120 ? text[..120] : text;
+        string trimmed = text.Length > 124 ? text[..124] : text;
+        if (string.Equals(_currentTip, trimmed, StringComparison.Ordinal))
+            return;
 
+        _currentTip = trimmed;
         var data = CreateBaseNotifyData();
-        data.uFlags = NIF_TIP;
+        data.uFlags = NIF_TIP | NIF_SHOWTIP;
         data.szTip = _currentTip;
         Shell_NotifyIcon(NIM_MODIFY, ref data);
     }
@@ -94,15 +119,39 @@ public sealed class TrayIconHost : IDisposable
             guidItem = Guid.Empty
         };
 
-        return Shell_NotifyIconGetRect(ref id, out rect) == 0
-               && rect.Right > rect.Left
-               && rect.Bottom > rect.Top;
+        if (Shell_NotifyIconGetRect(ref id, out rect) == 0
+            && rect.Right > rect.Left
+            && rect.Bottom > rect.Top)
+        {
+            _cachedIconRect = new RectSnapshot(rect);
+            _lastRectRefreshTick = Environment.TickCount64;
+            return true;
+        }
+
+        if (_cachedIconRect is { } snap)
+        {
+            rect = snap.Value;
+            return true;
+        }
+
+        rect = default;
+        return false;
+    }
+
+    private void RefreshCachedIconRect(bool force)
+    {
+        if (_disposed) return;
+        long now = Environment.TickCount64;
+        if (!force && now - _lastRectRefreshTick < 300)
+            return;
+
+        TryGetIconScreenRect(out _);
     }
 
     private void AddIcon()
     {
         var data = CreateBaseNotifyData();
-        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = WM_APP_TRAY;
         data.hIcon = _hIcon;
         data.szTip = _currentTip;
@@ -121,18 +170,38 @@ public sealed class TrayIconHost : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (_taskbarCreatedMsg != 0 && (uint)msg == _taskbarCreatedMsg)
+        uint uMsg = (uint)msg;
+
+        if (_taskbarCreatedMsg != 0 && uMsg == _taskbarCreatedMsg)
         {
             AddIcon();
+            RefreshCachedIconRect(force: true);
             handled = true;
             return IntPtr.Zero;
         }
 
-        if ((uint)msg == WM_APP_TRAY)
+        if (uMsg == WM_DISPLAYCHANGE)
+        {
+            RefreshCachedIconRect(force: true);
+            return IntPtr.Zero;
+        }
+
+        if (uMsg == WM_DWMCOLORIZATIONCOLORCHANGED || uMsg == WM_SETTINGCHANGE)
+        {
+            SystemThemeOrWallpaperChanged?.Invoke();
+            return IntPtr.Zero;
+        }
+
+        if (uMsg == WM_APP_TRAY)
         {
             uint mouseMsg = (uint)(lParam.ToInt64() & 0xFFFF);
             switch (mouseMsg)
             {
+                case WM_MOUSEMOVE:
+                    RefreshCachedIconRect(force: false);
+                    handled = true;
+                    break;
+
                 case WM_LBUTTONDBLCLK:
                     _lastDoubleClickTick = Environment.TickCount64;
                     MiddleOrDoubleClick?.Invoke();
@@ -140,7 +209,6 @@ public sealed class TrayIconHost : IDisposable
                     break;
 
                 case WM_LBUTTONUP:
-                    // Игнорируем второй WM_LBUTTONUP сразу после двойного клика
                     if (Environment.TickCount64 - _lastDoubleClickTick > 280)
                         LeftClick?.Invoke();
                     handled = true;
@@ -161,23 +229,57 @@ public sealed class TrayIconHost : IDisposable
         return IntPtr.Zero;
     }
 
+    private void HookThreadLoop()
+    {
+        _hookThreadId = GetCurrentThreadId();
+        using (var proc = Process.GetCurrentProcess())
+        using (var mod = proc.MainModule)
+        {
+            IntPtr hMod = mod != null ? GetModuleHandle(mod.ModuleName) : IntPtr.Zero;
+            _mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, _mouseHookProc, hMod, 0);
+        }
+
+        _hookReady.Set();
+
+        if (_mouseHookHandle == IntPtr.Zero)
+            return;
+
+        try
+        {
+            while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+        }
+        finally
+        {
+            UnhookWindowsHookEx(_mouseHookHandle);
+            _mouseHookHandle = IntPtr.Zero;
+        }
+    }
+
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        // Реагируем только на WM_MOUSEWHEEL строго внутри прямоугольника иконки в трее
+        // Выполняется в выделенном потоке без IPC и блокировок — мышь никогда не подвисает
         if (nCode >= 0 && (uint)wParam.ToInt64() == WM_MOUSEWHEEL)
         {
-            var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-            if (TryGetIconScreenRect(out var rect)
-                && info.pt.X >= rect.Left && info.pt.X <= rect.Right
-                && info.pt.Y >= rect.Top && info.pt.Y <= rect.Bottom)
+            var snap = _cachedIconRect;
+            if (snap != null)
             {
-                short delta = (short)((info.mouseData >> 16) & 0xFFFF);
-                if (delta != 0)
+                var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                RECT rect = snap.Value;
+                if (info.pt.X >= rect.Left && info.pt.X <= rect.Right
+                    && info.pt.Y >= rect.Top && info.pt.Y <= rect.Bottom)
                 {
-                    int steps = delta / 120;
-                    if (steps == 0) steps = delta > 0 ? 1 : -1;
-                    _dispatcher.BeginInvoke(() => WheelSteps?.Invoke(steps));
-                    return (IntPtr)1;
+                    short delta = (short)((info.mouseData >> 16) & 0xFFFF);
+                    if (delta != 0)
+                    {
+                        int steps = delta / 120;
+                        if (steps == 0) steps = delta > 0 ? 1 : -1;
+                        _dispatcher.BeginInvoke(DispatcherPriority.Input, () => WheelSteps?.Invoke(steps));
+                        return (IntPtr)1;
+                    }
                 }
             }
         }
@@ -242,11 +344,13 @@ public sealed class TrayIconHost : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        if (_mouseHookHandle != IntPtr.Zero)
+        if (_hookThreadId != 0)
         {
-            UnhookWindowsHookEx(_mouseHookHandle);
-            _mouseHookHandle = IntPtr.Zero;
+            PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            _hookThread.Join(500);
         }
+
+        _hookReady.Dispose();
 
         var data = CreateBaseNotifyData();
         Shell_NotifyIcon(NIM_DELETE, ref data);
@@ -272,6 +376,17 @@ public sealed class TrayIconHost : IDisposable
     private struct POINT
     {
         public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -359,6 +474,21 @@ public sealed class TrayIconHost : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostThreadMessage(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);

@@ -24,13 +24,18 @@ public partial class TrayFlyoutWindow : Window
 
     private readonly MainWindow _controller;
     private readonly ObservableCollection<AppSessionVm> _apps = new();
+    private readonly Dictionary<uint, float> _peakBuffer = new(16);
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _meterTimer;
 
     private TrayFlyoutMode _mode = TrayFlyoutMode.Mixer;
     private TrayIconHost.RECT? _lastAnchorRect;
     private double _uiScale = 1.0;
     private bool _isUpdatingUi;
     private bool _masterMuted;
+    private bool _masterLoudnessOn;
+    private string? _masterDeviceId;
+    private bool _micMuted;
     private bool _isContextMenuOpen;
     private bool _isDraggingDevice;
     private Point _dragStartPoint;
@@ -51,6 +56,9 @@ public partial class TrayFlyoutWindow : Window
             if (IsVisible && _mode == TrayFlyoutMode.Mixer && Mouse.LeftButton != MouseButtonState.Pressed && !_isContextMenuOpen)
                 RefreshContent(reposition: false);
         };
+
+        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
+        _meterTimer.Tick += (_, _) => UpdateAppMeters();
     }
 
     public void OpenFlyout(TrayFlyoutMode mode, double scale, TrayIconHost.RECT? iconRect)
@@ -77,14 +85,33 @@ public partial class TrayFlyoutWindow : Window
         if (hwnd != IntPtr.Zero)
             SetForegroundWindow(hwnd);
 
-        _refreshTimer.Start();
+        if (mode == TrayFlyoutMode.Mixer)
+        {
+            _refreshTimer.Start();
+            _meterTimer.Start();
+        }
+        else
+        {
+            _refreshTimer.Stop();
+            _meterTimer.Stop();
+        }
     }
 
     public void HideFlyout()
     {
         _refreshTimer.Stop();
+        _meterTimer.Stop();
+        _dragDevice = null;
+
         if (IsVisible)
             Hide();
+
+        // Освобождаем списки при скрытии для минимального потребления ОЗУ в фоне
+        _apps.Clear();
+        _peakBuffer.Clear();
+        TrayActiveDevicesList.ItemsSource = null;
+        TrayOfflineFavoritesList.ItemsSource = null;
+        TrayOtherDisabledList.ItemsSource = null;
     }
 
     public void RefreshIfVisible(double scale)
@@ -95,8 +122,8 @@ public partial class TrayFlyoutWindow : Window
 
         if (!IsVisible) return;
 
-        foreach (var app in _apps)
-            app.NotifyThemeOrLanguageChanged();
+        for (int i = 0; i < _apps.Count; i++)
+            _apps[i].NotifyThemeOrLanguageChanged();
 
         RefreshContent(reposition: true);
     }
@@ -115,13 +142,48 @@ public partial class TrayFlyoutWindow : Window
             PositionNearTray(_lastAnchorRect);
     }
 
+    private void UpdateAppMeters()
+    {
+        var audio = _controller.AudioManagerInstance;
+        if (!IsVisible || _mode != TrayFlyoutMode.Mixer || audio == null || _apps.Count == 0)
+            return;
+
+        audio.GetSessionPeakLevels(_peakBuffer);
+        for (int i = 0; i < _apps.Count; i++)
+        {
+            var app = _apps[i];
+            float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+            app.UpdatePeakLevel(peak);
+        }
+    }
+
     private void RefreshMixer(AudioManager audio)
     {
         _isUpdatingUi = true;
         try
         {
-            var master = audio.GetMasterVolume();
+            // 1. Активный микрофон (сверху над приложениями)
+            var mic = audio.GetDefaultCaptureVolume();
+            _micMuted = mic.IsMuted;
+            TrayMicSection.Visibility = mic.HasDevice ? Visibility.Visible : Visibility.Collapsed;
+            if (mic.HasDevice)
+            {
+                TrayMicDeviceName.Text = mic.DeviceTitle;
+                TrayMicPercentText.Text = mic.IsMuted ? Loc.Instance.MutedLabel : $"{mic.VolumePercent}%";
+                TrayMicSlider.Value = mic.VolumePercent;
+                TrayMicSlider.Foreground = mic.IsMuted
+                    ? ThemeManager.GetBrush("TextSubtleBrush")
+                    : ThemeManager.GetBrush("CommsAccentBrush");
+                TrayMicMuteIcon.Data = mic.IsMuted
+                    ? IconAssets.MicOffGeometry
+                    : IconAssets.MicOnGeometry;
+            }
+
+            // 2. Общая громкость + статус выравнивания громкости
+            var master = audio.GetMasterVolume(includeLoudness: true);
             _masterMuted = master.IsMuted;
+            _masterDeviceId = master.HasDevice ? master.DeviceId : null;
+            _masterLoudnessOn = master.IsLoudnessEqEnabled;
 
             TrayMasterDeviceName.Text = master.DeviceTitle;
             TrayMasterPercentText.Text = master.IsMuted ? Loc.Instance.MutedLabel : $"{master.VolumePercent}%";
@@ -133,10 +195,16 @@ public partial class TrayFlyoutWindow : Window
                 ? IconAssets.SpeakerOffGeometry
                 : IconAssets.SpeakerOnGeometry;
 
+            UpdateMasterLoudnessVisual(master.HasDevice, master.IsLoudnessEqEnabled);
+
+            // 3. Приложения
             var activeOutputs = audio.GetActiveRenderDevices(_controller.Settings.RenderOrder);
             var snapshots = audio.GetAppSessions(activeOutputs);
 
-            var aliveKeys = new HashSet<uint>(snapshots.Select(s => s.ProcessId));
+            var aliveKeys = new HashSet<uint>(snapshots.Count);
+            for (int i = 0; i < snapshots.Count; i++)
+                aliveKeys.Add(snapshots[i].ProcessId);
+
             for (int i = _apps.Count - 1; i >= 0; i--)
             {
                 if (!aliveKeys.Contains(_apps[i].ProcessId))
@@ -173,6 +241,20 @@ public partial class TrayFlyoutWindow : Window
         }
     }
 
+    private void UpdateMasterLoudnessVisual(bool hasDevice, bool enabled)
+    {
+        TrayMasterLoudnessBtn.Visibility = hasDevice ? Visibility.Visible : Visibility.Collapsed;
+        TrayMasterLoudnessBtn.ToolTip = enabled
+            ? Loc.Instance.LoudnessOnTooltip
+            : Loc.Instance.LoudnessOffTooltip;
+        TrayMasterLoudnessBtn.Background = enabled
+            ? ThemeManager.GetBrush("AccentSoftBgBrush")
+            : Brushes.Transparent;
+        TrayMasterLoudnessPath.Stroke = enabled
+            ? ThemeManager.GetBrush("AccentBrush")
+            : ThemeManager.GetBrush("TextSubtleBrush");
+    }
+
     private void RefreshAudioDevices(AudioManager audio)
     {
         var groups = audio.GetDeviceGroups(
@@ -193,16 +275,11 @@ public partial class TrayFlyoutWindow : Window
 
     private void PositionNearTray(TrayIconHost.RECT? iconRect)
     {
-        // Точка привязки в физических пикселях (центр иконки или позиция курсора)
         POINT anchorPx;
         if (iconRect is { } r)
-        {
             anchorPx = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
-        }
         else
-        {
             GetCursorPos(out anchorPx);
-        }
 
         IntPtr hMon = MonitorFromPoint(anchorPx, MONITOR_DEFAULTTONEAREST);
         var monInfo = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -225,7 +302,8 @@ public partial class TrayFlyoutWindow : Window
         if (_mode == TrayFlyoutMode.Mixer)
         {
             int appCount = Math.Max(1, _apps.Count);
-            baseInnerH = 165 + appCount * 62;
+            double micBlockH = TrayMicSection.Visibility == Visibility.Visible ? 84 : 0;
+            baseInnerH = 168 + micBlockH + appCount * 62;
         }
         else
         {
@@ -249,8 +327,6 @@ public partial class TrayFlyoutWindow : Window
         double anchorYDip = anchorPx.Y / dpiScale;
 
         double left = Math.Clamp(anchorXDip - targetW / 2.0, workDip.Left + 4, Math.Max(workDip.Left + 4, workDip.Right - targetW - 4));
-
-        // Панель задач внизу -> прижимаем к нижней границе рабочей области; если сверху -> к верхней
         bool anchorInUpperHalf = anchorYDip < workDip.Top + workDip.Height / 2.0;
         double top = anchorInUpperHalf
             ? workDip.Top + 4
@@ -276,7 +352,7 @@ public partial class TrayFlyoutWindow : Window
         return dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
     }
 
-    #region Window Events
+    #region Window & Footer Events
 
     private void Window_Deactivated(object? sender, EventArgs e)
     {
@@ -302,6 +378,12 @@ public partial class TrayFlyoutWindow : Window
             PositionNearTray(_lastAnchorRect);
     }
 
+    private void OpenMainWindow_Click(object sender, RoutedEventArgs e)
+    {
+        HideFlyout();
+        _controller.ShowMainWindow();
+    }
+
     private void Exit_Click(object sender, RoutedEventArgs e)
     {
         HideFlyout();
@@ -310,7 +392,26 @@ public partial class TrayFlyoutWindow : Window
 
     #endregion
 
-    #region Mixer Actions
+    #region Mixer, Microphone & Master Loudness Actions
+
+    private void MicSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var audio = _controller.AudioManagerInstance;
+        if (_isUpdatingUi || audio == null) return;
+
+        int percent = (int)Math.Round(e.NewValue);
+        TrayMicPercentText.Text = _micMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        audio.SetCaptureVolume(percent);
+    }
+
+    private void MicMute_Click(object sender, RoutedEventArgs e)
+    {
+        var audio = _controller.AudioManagerInstance;
+        if (audio == null) return;
+
+        audio.SetCaptureMute(!_micMuted);
+        RefreshContent(reposition: false);
+    }
 
     private void MasterSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -331,6 +432,20 @@ public partial class TrayFlyoutWindow : Window
         audio.SetMasterMute(!_masterMuted);
         RefreshContent(reposition: false);
         _controller.NotifyExternalAudioChange();
+    }
+
+    private async void MasterLoudness_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_masterDeviceId))
+            return;
+
+        bool nextState = !_masterLoudnessOn;
+        _masterLoudnessOn = nextState;
+        UpdateMasterLoudnessVisual(true, nextState);
+
+        await _controller.HandleToggleLoudnessAsync(_masterDeviceId, !nextState);
+        if (IsVisible && _mode == TrayFlyoutMode.Mixer)
+            RefreshContent(reposition: false);
     }
 
     private void OnAppVolumeChangedByUser(AppSessionVm vm, int percent)
@@ -421,7 +536,7 @@ public partial class TrayFlyoutWindow : Window
 
     #endregion
 
-    #region Audio Device Actions & Drag-Reorder
+    #region Audio Device Actions & Dedicated Handle Drag-Reorder
 
     private void Device_Click(object sender, RoutedEventArgs e)
     {
@@ -441,12 +556,13 @@ public partial class TrayFlyoutWindow : Window
         }
     }
 
-    private void Loudness_Click(object sender, RoutedEventArgs e)
+    private async void Loudness_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: AudioDeviceInfo device })
         {
-            _controller.HandleToggleLoudness(device);
-            RefreshContent(reposition: false);
+            await _controller.HandleToggleLoudnessAsync(device.Id, device.IsLoudnessEqEnabled);
+            if (IsVisible && _mode == TrayFlyoutMode.Audio)
+                RefreshContent(reposition: false);
         }
     }
 
@@ -477,28 +593,23 @@ public partial class TrayFlyoutWindow : Window
         }
     }
 
-    private void DeviceCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void DragHandle_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (IsInsideActionButton(e.OriginalSource as DependencyObject))
-        {
-            _dragDevice = null;
-            return;
-        }
-
         if (sender is FrameworkElement { DataContext: AudioDeviceInfo device } && device.IsActive)
         {
             _dragStartPoint = e.GetPosition(this);
             _dragDevice = device;
+            e.Handled = true;
         }
     }
 
-    private void DeviceCard_PreviewMouseMove(object sender, MouseEventArgs e)
+    private void DragHandle_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (e.LeftButton != MouseButtonState.Pressed || _dragDevice == null || _isDraggingDevice)
             return;
 
         Point pos = e.GetPosition(this);
-        if (Math.Abs(pos.X - _dragStartPoint.X) < 7 && Math.Abs(pos.Y - _dragStartPoint.Y) < 7)
+        if (Math.Abs(pos.X - _dragStartPoint.X) < 5 && Math.Abs(pos.Y - _dragStartPoint.Y) < 5)
             return;
 
         string dragId = _dragDevice.Id;
@@ -534,17 +645,6 @@ public partial class TrayFlyoutWindow : Window
         }
 
         e.Handled = true;
-    }
-
-    private static bool IsInsideActionButton(DependencyObject? source)
-    {
-        while (source != null)
-        {
-            if (source is Button { Tag: "ActionBtn" })
-                return true;
-            source = VisualTreeHelper.GetParent(source);
-        }
-        return false;
     }
 
     #endregion

@@ -17,10 +17,11 @@
         TextOptions.TextFormattingMode="Ideal"
         SourceInitialized="Window_SourceInitialized"
         Loaded="Window_Loaded"
+        StateChanged="Window_StateChanged"
         Closing="Window_Closing">
 
     <Window.Resources>
-        <!-- Шаблон карточки активного устройства (1 клик + перетаскивание + Связь + Выравнивание + Откл + Звезда) -->
+        <!-- Карточка активного устройства (перетаскивание строго за кнопку из 3 полос) -->
         <DataTemplate x:Key="ActiveDeviceTemplate">
             <Border x:Name="Card"
                     Background="{DynamicResource CardBgBrush}"
@@ -29,25 +30,42 @@
                     CornerRadius="10"
                     Margin="0,0,0,6"
                     AllowDrop="True"
-                    PreviewMouseLeftButtonDown="DeviceCard_PreviewMouseLeftButtonDown"
-                    PreviewMouseMove="DeviceCard_PreviewMouseMove"
                     DragOver="DeviceCard_DragOver"
                     Drop="DeviceCard_Drop"
                     SnapsToDevicePixels="True">
                 <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
+                    <!-- Выделенная кнопка перетаскивания (три горизонтальные полосы) -->
+                    <Border Grid.Column="0"
+                            Width="22"
+                            Background="Transparent"
+                            Cursor="SizeNS"
+                            ToolTip="{Binding DragTooltip}"
+                            Margin="3,0,0,0"
+                            PreviewMouseLeftButtonDown="DragHandle_PreviewMouseLeftButtonDown"
+                            PreviewMouseMove="DragHandle_PreviewMouseMove">
+                        <Viewbox Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M 4,7 L 20,7 M 4,12 L 20,12 M 4,17 L 20,17"
+                                  Stroke="{DynamicResource TextSubtleBrush}"
+                                  StrokeThickness="2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"/>
+                        </Viewbox>
+                    </Border>
+
                     <!-- Переключение в 1 клик -->
-                    <Button Grid.Column="0"
+                    <Button Grid.Column="1"
                             Click="Device_Click"
                             Cursor="Hand"
                             Background="Transparent"
                             BorderThickness="0"
                             HorizontalContentAlignment="Stretch"
-                            Padding="10,9,4,9">
+                            Padding="4,9,4,9">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Border Background="Transparent" Padding="{TemplateBinding Padding}">
@@ -62,7 +80,7 @@
                             </Grid.ColumnDefinitions>
                             <Ellipse x:Name="Dot"
                                      Width="8" Height="8"
-                                     Margin="0,0,9,0"
+                                     Margin="0,0,8,0"
                                      VerticalAlignment="Center"
                                      Fill="{DynamicResource DotInactiveBrush}"/>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -83,7 +101,7 @@
                     </Button>
 
                     <!-- Компактная панель действий справа -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
                         <Button Style="{StaticResource CommsBtnStyle}"
                                 Click="CommsDevice_Click"
                                 ToolTip="{Binding CommsTooltip}"
@@ -363,7 +381,8 @@
                             <ItemsControl x:Name="AppsList">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="{DynamicResource SubCardBgBrush}"
+                                        <Border x:Name="AppCard"
+                                                Background="{DynamicResource SubCardBgBrush}"
                                                 BorderBrush="{DynamicResource SubCardBorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="9"
@@ -435,13 +454,32 @@
                                                                   Fill="Transparent"/>
                                                         </Viewbox>
                                                     </Button>
-                                                    <Slider Grid.Column="1"
-                                                            Value="{Binding Volume, Mode=TwoWay}"
-                                                            Foreground="{Binding SliderBrush}"
-                                                            Style="{StaticResource MinimalSliderStyle}"/>
+
+                                                    <!-- Полоска микшера + скачущая фоновая полоска уровня звука под ней -->
+                                                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                                                        <Border Height="7"
+                                                                CornerRadius="3.5"
+                                                                VerticalAlignment="Bottom"
+                                                                Margin="0,0,0,1"
+                                                                IsHitTestVisible="False"
+                                                                Background="{DynamicResource MeterBarBrush}"
+                                                                RenderTransformOrigin="0,0.5">
+                                                            <Border.RenderTransform>
+                                                                <ScaleTransform ScaleX="{Binding PeakLevel}" ScaleY="1"/>
+                                                            </Border.RenderTransform>
+                                                        </Border>
+                                                        <Slider Value="{Binding Volume, Mode=TwoWay}"
+                                                                Foreground="{Binding SliderBrush}"
+                                                                Style="{StaticResource MinimalSliderStyle}"/>
+                                                    </Grid>
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
+                                                <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -618,7 +656,7 @@
 
                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="2,3,2,6"/>
 
-                        <!-- Тема оформления -->
+                        <!-- Тема оформления: Авто + Динамическая (верхний ряд), Тёмная / Светлая / Vice City (нижний ряд) -->
                         <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLabel}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    FontSize="10.5"
@@ -628,32 +666,42 @@
                                 CornerRadius="7"
                                 Padding="2"
                                 Margin="0,0,0,7">
-                            <UniformGrid Columns="4">
-                                <RadioButton x:Name="ThemeAutoBtn"
-                                             Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeAuto}"
-                                             GroupName="ThemeMode"
-                                             Tag="Auto"
-                                             Style="{StaticResource SegmentBtnStyle}"
-                                             Checked="Theme_Checked"/>
-                                <RadioButton x:Name="ThemeDarkBtn"
-                                             Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeDark}"
-                                             GroupName="ThemeMode"
-                                             Tag="Dark"
-                                             Style="{StaticResource SegmentBtnStyle}"
-                                             Checked="Theme_Checked"/>
-                                <RadioButton x:Name="ThemeLightBtn"
-                                             Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLight}"
-                                             GroupName="ThemeMode"
-                                             Tag="Light"
-                                             Style="{StaticResource SegmentBtnStyle}"
-                                             Checked="Theme_Checked"/>
-                                <RadioButton x:Name="ThemeViceBtn"
-                                             Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeViceCity}"
-                                             GroupName="ThemeMode"
-                                             Tag="ViceCity"
-                                             Style="{StaticResource SegmentBtnStyle}"
-                                             Checked="Theme_Checked"/>
-                            </UniformGrid>
+                            <StackPanel>
+                                <UniformGrid Columns="2" Margin="0,0,0,2">
+                                    <RadioButton x:Name="ThemeAutoBtn"
+                                                 Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeAuto}"
+                                                 GroupName="ThemeMode"
+                                                 Tag="Auto"
+                                                 Style="{StaticResource SegmentBtnStyle}"
+                                                 Checked="Theme_Checked"/>
+                                    <RadioButton x:Name="ThemeDynamicBtn"
+                                                 Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeDynamic}"
+                                                 GroupName="ThemeMode"
+                                                 Tag="Dynamic"
+                                                 Style="{StaticResource SegmentBtnStyle}"
+                                                 Checked="Theme_Checked"/>
+                                </UniformGrid>
+                                <UniformGrid Columns="3">
+                                    <RadioButton x:Name="ThemeDarkBtn"
+                                                 Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeDark}"
+                                                 GroupName="ThemeMode"
+                                                 Tag="Dark"
+                                                 Style="{StaticResource SegmentBtnStyle}"
+                                                 Checked="Theme_Checked"/>
+                                    <RadioButton x:Name="ThemeLightBtn"
+                                                 Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLight}"
+                                                 GroupName="ThemeMode"
+                                                 Tag="Light"
+                                                 Style="{StaticResource SegmentBtnStyle}"
+                                                 Checked="Theme_Checked"/>
+                                    <RadioButton x:Name="ThemeViceBtn"
+                                                 Content="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeViceCity}"
+                                                 GroupName="ThemeMode"
+                                                 Tag="ViceCity"
+                                                 Style="{StaticResource SegmentBtnStyle}"
+                                                 Checked="Theme_Checked"/>
+                                </UniformGrid>
+                            </StackPanel>
                         </Border>
 
                         <!-- Язык RU / EN -->

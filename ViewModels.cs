@@ -13,6 +13,12 @@ public static class IconAssets
     public static readonly Geometry SpeakerOffGeometry = CreateFrozenGeometry(
         "M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 16,9 L 21,15 M 21,9 L 16,15");
 
+    public static readonly Geometry MicOnGeometry = CreateFrozenGeometry(
+        "M 12,3 A 3.2,3.2 0 0 0 8.8,6.2 L 8.8,11.5 A 3.2,3.2 0 0 0 15.2,11.5 L 15.2,6.2 A 3.2,3.2 0 0 0 12,3 Z M 6,11.5 A 6,6 0 0 0 18,11.5 M 12,17.5 L 12,21 M 9,21 L 15,21");
+
+    public static readonly Geometry MicOffGeometry = CreateFrozenGeometry(
+        "M 12,3 A 3.2,3.2 0 0 0 8.8,6.2 L 8.8,11.5 A 3.2,3.2 0 0 0 15.2,11.5 L 15.2,6.2 A 3.2,3.2 0 0 0 12,3 Z M 6,11.5 A 6,6 0 0 0 18,11.5 M 12,17.5 L 12,21 M 4,4 L 20,20");
+
     private static Geometry CreateFrozenGeometry(string pathData)
     {
         var g = Geometry.Parse(pathData);
@@ -79,6 +85,7 @@ public sealed class AppSessionVm : INotifyPropertyChanged
     private ImageSource? _icon;
     private string? _routedDeviceId;
     private string? _routedDeviceName;
+    private double _peakLevel;
 
     public uint ProcessId { get; }
     public bool IsSystemSounds { get; }
@@ -126,6 +133,8 @@ public sealed class AppSessionVm : INotifyPropertyChanged
             OnPropertyChanged(nameof(MuteIconGeometry));
             OnPropertyChanged(nameof(PercentText));
             OnPropertyChanged(nameof(SliderBrush));
+            if (_isMuted)
+                UpdatePeakLevel(0f);
         }
     }
 
@@ -154,6 +163,9 @@ public sealed class AppSessionVm : INotifyPropertyChanged
         }
     }
 
+    public double PeakLevel => _peakLevel;
+    public bool IsPlayingAudio => _peakLevel > 0.015;
+
     public bool HasCustomRoute => !string.IsNullOrEmpty(RoutedDeviceId);
     public string RouteTooltip => Loc.Instance.FormatRouteTooltip(RoutedDeviceName);
     public Geometry MuteIconGeometry => IsMuted ? IconAssets.SpeakerOffGeometry : IconAssets.SpeakerOnGeometry;
@@ -181,11 +193,29 @@ public sealed class AppSessionVm : INotifyPropertyChanged
             IsMuted = snap.IsMuted;
             RoutedDeviceId = snap.RoutedDeviceId;
             RoutedDeviceName = snap.RoutedDeviceName;
+            UpdatePeakLevel(snap.PeakLevel);
         }
         finally
         {
             _suppressCallback = false;
         }
+    }
+
+    public void UpdatePeakLevel(float rawPeak)
+    {
+        double target = (IsMuted || Volume == 0) ? 0.0 : Math.Clamp(rawPeak, 0f, 1f);
+        double next = target >= _peakLevel ? target : _peakLevel * 0.68;
+        if (next < 0.01)
+            next = 0.0;
+
+        if (Math.Abs(_peakLevel - next) < 0.004)
+            return;
+
+        bool wasPlaying = IsPlayingAudio;
+        _peakLevel = next;
+        OnPropertyChanged(nameof(PeakLevel));
+        if (wasPlaying != IsPlayingAudio)
+            OnPropertyChanged(nameof(IsPlayingAudio));
     }
 
     public void NotifyThemeOrLanguageChanged()

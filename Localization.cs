@@ -29,12 +29,14 @@ public sealed class Loc : INotifyPropertyChanged
     public string TabAudio => _isEn ? "Audio" : "Аудио";
     public string TabMicrophones => _isEn ? "Microphones" : "Микрофоны";
 
+    public string MicrophoneHeader => _isEn ? "MICROPHONE" : "МИКРОФОН";
     public string ApplicationsHeader => _isEn ? "APPLICATIONS" : "ПРИЛОЖЕНИЯ";
     public string OfflineFavoritesHeader => _isEn ? "FAVORITES · OFFLINE" : "ИЗБРАННЫЕ · НЕАКТИВНЫ";
     public string DisabledTitle => _isEn ? "Disabled" : "Отключённые";
     public string NoAppsText => _isEn ? "No active audio sessions" : "Нет активных аудиосессий";
     public string NoActiveDevicesText => _isEn ? "No active devices" : "Нет активных устройств";
     public string NoActiveDeviceShort => _isEn ? "No active device" : "Нет активного устройства";
+    public string NoActiveMicShort => _isEn ? "No active microphone" : "Нет активного микрофона";
     public string UnknownDevice => _isEn ? "Unknown device" : "Неизвестное устройство";
     public string DeviceFallback => _isEn ? "Device" : "Устройство";
     public string SystemSounds => _isEn ? "System Sounds" : "Системные звуки";
@@ -49,6 +51,7 @@ public sealed class Loc : INotifyPropertyChanged
     public string SettingsTooltip => _isEn ? "Settings" : "Настройки";
     public string MinimizeTooltip => _isEn ? "Minimize" : "Свернуть";
     public string CloseTooltip => _isEn ? "Close" : "Закрыть";
+    public string DragReorderTooltip => _isEn ? "Drag to reorder" : "Перетащить для изменения порядка";
     public string CommsDeviceTooltip => _isEn ? "Default communication device" : "Устройство связи по умолчанию";
     public string LoudnessOnTooltip => _isEn ? "Loudness Equalization: On" : "Выравнивание громкости: Вкл";
     public string LoudnessOffTooltip => _isEn ? "Loudness Equalization: Off" : "Выравнивание громкости: Выкл";
@@ -61,6 +64,7 @@ public sealed class Loc : INotifyPropertyChanged
     public string TestSound => _isEn ? "Test sound" : "Проверить звук";
     public string ThemeLabel => _isEn ? "Theme" : "Тема";
     public string ThemeAuto => _isEn ? "Auto" : "Авто";
+    public string ThemeDynamic => _isEn ? "Dynamic" : "Динамическая";
     public string ThemeDark => _isEn ? "Dark" : "Тёмная";
     public string ThemeLight => _isEn ? "Light" : "Светлая";
     public string ThemeViceCity => "Vice City";
@@ -69,9 +73,18 @@ public sealed class Loc : INotifyPropertyChanged
     public string AutostartWindows => _isEn ? "Start with Windows" : "Автозапуск с Windows";
     public string ClassicSounds => _isEn ? "Sound Panel" : "Звуки";
     public string WindowsSoundSettings => _isEn ? "Sound Settings" : "Параметры звука";
+    public string OpenWindowLabel => _isEn ? "Open" : "Открыть";
     public string ExitLabel => _isEn ? "Exit" : "Выход";
 
     public string FormatDisabledHeader(int count) => $"{DisabledTitle} ({count})";
+
+    public string FormatTrayTooltip(int volumePercent, bool isMuted, string deviceTitle)
+    {
+        string volLine = isMuted
+            ? (_isEn ? "Volume Mute" : "Громкость Выкл")
+            : (_isEn ? $"Volume {volumePercent}%" : $"Громкость {volumePercent}%");
+        return $"{volLine}\n{deviceTitle}";
+    }
 
     public string FormatRouteTooltip(string? routedDeviceName) =>
         string.IsNullOrEmpty(routedDeviceName)

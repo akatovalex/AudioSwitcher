@@ -43,6 +43,8 @@
             <SolidColorBrush x:Key="AccentSoftBgBrush" Color="#142921"/>
             <SolidColorBrush x:Key="AccentSoftBorderBrush" Color="#1E4637"/>
             <SolidColorBrush x:Key="AccentTextBrush" Color="#34D399"/>
+            
+            <SolidColorBrush x:Key="MeterBarBrush" Color="#6610B981"/>
 
             <SolidColorBrush x:Key="CommsAccentBrush" Color="#38BDF8"/>
             <SolidColorBrush x:Key="CommsSoftBgBrush" Color="#122330"/>
