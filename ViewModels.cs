@@ -65,15 +65,22 @@ public static class IconAssets
             ? sb.Color
             : Color.FromRgb(0x10, 0xB9, 0x81);
 
+    public static Color GetMicColor() =>
+        ThemeManager.GetBrush("CommsAccentBrush") is SolidColorBrush sb
+            ? sb.Color
+            : Color.FromRgb(0x38, 0xBD, 0xF8);
+
     public static DrawingGroup CreateMegaphoneDrawing(
         int? volumePercent = null,
         bool isMuted = false,
         Color? fillColor = null,
-        Color? outlineColor = null)
+        Color? outlineColor = null,
+        bool showMicDot = false,
+        Color? micDotColor = null)
     {
         var group = new DrawingGroup();
 
-        // Для иконки окна/панели задач (без уровня громкости) оставляем классический знак
+        // Иконка окна / панели задач (без уровня громкости)
         if (volumePercent is null)
         {
             group.Children.Add(new GeometryDrawing(
@@ -111,14 +118,14 @@ public static class IconAssets
             return group;
         }
 
-        // Иконка в трее: без чёрного фона, крупный мегафон (~1.5x больше) — только обводка + горизонтальная заливка
+        // Иконка трея: крупный мегафон без чёрного фона + горизонтальная заливка + обводка + кружок микрофона справа снизу
         var largeCone = new StreamGeometry();
         using (var ctx = largeCone.Open())
         {
-            ctx.BeginFigure(new Point(18, 86), true, true);
-            ctx.LineTo(new Point(236, 18), true, false);
-            ctx.LineTo(new Point(236, 214), true, false);
-            ctx.LineTo(new Point(18, 152), true, false);
+            ctx.BeginFigure(new Point(16, 74), true, true);
+            ctx.LineTo(new Point(234, 12), true, false);
+            ctx.LineTo(new Point(234, 182), true, false);
+            ctx.LineTo(new Point(16, 134), true, false);
         }
         largeCone.Freeze();
 
@@ -133,7 +140,7 @@ public static class IconAssets
 
             var fillGroup = new DrawingGroup
             {
-                ClipGeometry = new RectangleGeometry(new Rect(18, 14, fillWidth, 204))
+                ClipGeometry = new RectangleGeometry(new Rect(16, 10, fillWidth, 176))
             };
             fillGroup.Children.Add(new GeometryDrawing(fillBrush, null, largeCone));
             fillGroup.Freeze();
@@ -155,21 +162,32 @@ public static class IconAssets
             EndLineCap = PenLineCap.Round
         };
 
-        // Обводка и ручка рисуются поверх заливки и никогда не закрашиваются цветом уровня
+        // Обводка рисуется поверх заливки и не закрашивается цветом уровня
         group.Children.Add(new GeometryDrawing(null, outlinePen, largeCone));
-        group.Children.Add(new GeometryDrawing(null, handlePen, new LineGeometry(new Point(54, 160), new Point(76, 236))));
+        group.Children.Add(new GeometryDrawing(null, handlePen, new LineGeometry(new Point(50, 142), new Point(72, 222))));
 
-        // При 0% или Mute — чёткий красный крестик в правом нижнем углу
+        // При 0% или Mute — красный крестик на мегафоне (не пересекается с кружком микрофона снизу справа)
         if (effectivelyMuted)
         {
-            var crossPen = new Pen(MuteCrossBrush, 30)
+            var crossPen = new Pen(MuteCrossBrush, 28)
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round
             };
 
-            group.Children.Add(new GeometryDrawing(null, crossPen, new LineGeometry(new Point(146, 146), new Point(238, 238))));
-            group.Children.Add(new GeometryDrawing(null, crossPen, new LineGeometry(new Point(238, 146), new Point(146, 238))));
+            group.Children.Add(new GeometryDrawing(null, crossPen, new LineGeometry(new Point(142, 74), new Point(224, 156))));
+            group.Children.Add(new GeometryDrawing(null, crossPen, new LineGeometry(new Point(224, 74), new Point(142, 156))));
+        }
+
+        // Индикатор включённого микрофона — маленький кружок под мегафоном справа
+        if (showMicDot)
+        {
+            var micBrush = new SolidColorBrush(micDotColor ?? GetMicColor());
+            micBrush.Freeze();
+            group.Children.Add(new GeometryDrawing(
+                micBrush,
+                null,
+                new EllipseGeometry(new Point(212, 224), 24, 24)));
         }
 
         group.Freeze();

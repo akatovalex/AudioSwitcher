@@ -74,7 +74,6 @@ public static class ThemeManager
 
     private static Color ReadWindowsDynamicAccentColor()
     {
-        // 1. Основной источник в Windows 10/11 (обновляется автоматически при смене обоев)
         try
         {
             using var accentKey = Registry.CurrentUser.OpenSubKey(
@@ -84,7 +83,6 @@ public static class ThemeManager
         }
         catch { }
 
-        // 2. Резервный источник: DWM\AccentColor (ABGR)
         try
         {
             using var dwmKey = Registry.CurrentUser.OpenSubKey(
@@ -94,7 +92,6 @@ public static class ThemeManager
         }
         catch { }
 
-        // 3. Резервный источник: Win32 DwmGetColorizationColor (ARGB)
         try
         {
             if (DwmGetColorizationColor(out uint argb, out _) == 0)
@@ -176,6 +173,9 @@ public static class ThemeManager
             SetBrushColor("AccentSoftBorderBrush", softBorder);
             SetBrushColor("AccentTextBrush", accentText);
             SetBrushColor("MeterBarBrush", Color.FromArgb(0x55, accent.R, accent.G, accent.B));
+
+            SetBrushColor("StarAccentBrush", HslToRgb(h, sat * 0.30, 0.46));
+            SetBrushColor("StarHoverBrush", HslToRgb(h, sat * 0.38, 0.36));
         }
         else
         {
@@ -213,6 +213,9 @@ public static class ThemeManager
             SetBrushColor("AccentSoftBorderBrush", softBorder);
             SetBrushColor("AccentTextBrush", accentText);
             SetBrushColor("MeterBarBrush", Color.FromArgb(0x66, accent.R, accent.G, accent.B));
+
+            SetBrushColor("StarAccentBrush", HslToRgb(h, sat * 0.28, 0.60));
+            SetBrushColor("StarHoverBrush", HslToRgb(h, sat * 0.36, 0.72));
         }
     }
 
@@ -259,8 +262,8 @@ public static class ThemeManager
         SetBrush("CommsAccentBrush", "#38BDF8");
         SetBrush("CommsSoftBgBrush", "#122330");
 
-        SetBrush("StarAccentBrush", "#F59E0B");
-        SetBrush("StarHoverBrush", "#FBBF24");
+        SetBrush("StarAccentBrush", "#8E9AAB");
+        SetBrush("StarHoverBrush", "#B6C2D1");
 
         SetBrush("DangerSoftBgBrush", "#2B1B1E");
         SetBrush("DangerAccentBrush", "#F87171");
@@ -309,8 +312,8 @@ public static class ThemeManager
         SetBrush("CommsAccentBrush", "#0284C7");
         SetBrush("CommsSoftBgBrush", "#E0F2FE");
 
-        SetBrush("StarAccentBrush", "#D97706");
-        SetBrush("StarHoverBrush", "#F59E0B");
+        SetBrush("StarAccentBrush", "#64748B");
+        SetBrush("StarHoverBrush", "#475569");
 
         SetBrush("DangerSoftBgBrush", "#FEE2E2");
         SetBrush("DangerAccentBrush", "#DC2626");
@@ -359,8 +362,8 @@ public static class ThemeManager
         SetBrush("CommsAccentBrush", "#FF6EC7");
         SetBrush("CommsSoftBgBrush", "#421647");
 
-        SetBrush("StarAccentBrush", "#FFD166");
-        SetBrush("StarHoverBrush", "#FFE08A");
+        SetBrush("StarAccentBrush", "#9D7AC7");
+        SetBrush("StarHoverBrush", "#C4A5EB");
 
         SetBrush("DangerSoftBgBrush", "#45142C");
         SetBrush("DangerAccentBrush", "#FF4D6D");

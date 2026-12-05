@@ -48,8 +48,8 @@
             <SolidColorBrush x:Key="CommsAccentBrush" Color="#38BDF8"/>
             <SolidColorBrush x:Key="CommsSoftBgBrush" Color="#122330"/>
 
-            <SolidColorBrush x:Key="StarAccentBrush" Color="#F59E0B"/>
-            <SolidColorBrush x:Key="StarHoverBrush" Color="#FBBF24"/>
+            <SolidColorBrush x:Key="StarAccentBrush" Color="#8E9AAB"/>
+            <SolidColorBrush x:Key="StarHoverBrush" Color="#B6C2D1"/>
 
             <SolidColorBrush x:Key="DangerSoftBgBrush" Color="#2B1B1E"/>
             <SolidColorBrush x:Key="DangerAccentBrush" Color="#F87171"/>
@@ -309,7 +309,7 @@
                 </Setter>
             </Style>
 
-            <!-- Кнопка избранного (векторная звезда — для устройств и приложений) -->
+            <!-- Кнопка избранного (векторная звезда — приглушённый цвет текущей темы) -->
             <Style x:Key="StarBtnStyle" TargetType="Button">
                 <Setter Property="Width" Value="22"/>
                 <Setter Property="Height" Value="22"/>
@@ -379,7 +379,7 @@
                 </Setter>
             </Style>
 
-            <!-- Кнопка «Показать скрытое приложение» (глаз) -->
+            <!-- Кнопка «Показать скрытое приложение» (тот же перечёркнутый глаз, подсвеченный цветом темы) -->
             <Style x:Key="ShowAppBtnStyle" TargetType="Button">
                 <Setter Property="Width" Value="20"/>
                 <Setter Property="Height" Value="20"/>
@@ -390,11 +390,11 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Bd" Background="Transparent" CornerRadius="5">
+                            <Border x:Name="Bd" Background="{DynamicResource AccentSoftBgBrush}" CornerRadius="5">
                                 <Viewbox Width="11.5" Height="11.5">
                                     <Path x:Name="EyePath"
-                                          Data="M 2,12 C 5,6.5 8.5,4.5 12,4.5 C 15.5,4.5 19,6.5 22,12 C 19,17.5 15.5,19.5 12,19.5 C 8.5,19.5 5,17.5 2,12 Z M 15,12 A 3,3 0 1 0 9,12 A 3,3 0 1 0 15,12"
-                                          Stroke="{DynamicResource TextMutedBrush}"
+                                          Data="M 3,3 L 21,21 M 10.6,5.2 A 9.6,9.6 0 0 1 12,5 C 15.8,5 19.2,7.2 22,12 C 20.9,13.9 19.5,15.5 17.9,16.7 M 6.4,7.3 C 4.6,8.6 3.1,10.2 2,12 C 4.8,16.8 8.2,19 12,19 C 13.5,19 15,18.6 16.3,17.9"
+                                          Stroke="{DynamicResource AccentBrush}"
                                           StrokeThickness="2"
                                           StrokeStartLineCap="Round"
                                           StrokeEndLineCap="Round"
@@ -404,8 +404,8 @@
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBgBrush}"/>
-                                    <Setter TargetName="EyePath" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverSurfaceBrush}"/>
+                                    <Setter TargetName="EyePath" Property="Stroke" Value="{DynamicResource AccentTextBrush}"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

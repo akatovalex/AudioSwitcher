@@ -45,9 +45,11 @@ public partial class MainWindow : Window
     private string? _masterDeviceId;
     private string _masterDeviceTitle = "-";
     private double _masterPeak;
+    private bool _micHasDevice;
     private bool _micMuted;
     private int _micPercent;
     private string? _micDeviceId;
+    private string _micDeviceTitle = string.Empty;
     private double _micPeak;
     private bool _manualHeightOverride;
     private bool _isExplicitExit;
@@ -326,16 +328,42 @@ public partial class MainWindow : Window
         if (_audioManager == null || _trayIconHost == null) return;
 
         var master = _audioManager.GetMasterVolume(includeLoudness: false);
+        _masterMuted = master.IsMuted;
+        _masterPercent = master.VolumePercent;
+        _masterDeviceId = master.HasDevice ? master.DeviceId : null;
         _masterDeviceTitle = master.DeviceTitle;
-        UpdateTrayVisuals(master.VolumePercent, master.IsMuted, master.DeviceTitle);
+
+        var mic = _audioManager.GetDefaultCaptureVolume();
+        _micHasDevice = mic.HasDevice;
+        _micMuted = mic.IsMuted;
+        _micPercent = mic.VolumePercent;
+        _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
+        _micDeviceTitle = mic.HasDevice ? mic.DeviceTitle : string.Empty;
+
+        UpdateTrayVisualsFromCached();
     }
 
-    private void UpdateTrayVisuals(int volumePercent, bool isMuted, string deviceTitle)
+    private void UpdateTrayVisualsFromCached()
     {
         if (_trayIconHost == null) return;
 
-        _trayIconHost.UpdateTooltip(Loc.Instance.FormatTrayTooltip(volumePercent, isMuted, deviceTitle));
-        _trayIconHost.UpdateVolumeVisual(volumePercent, isMuted, IconAssets.GetAccentColor());
+        bool showMicDot = _micHasDevice && !_micMuted && _micPercent > 0;
+        string tooltip = Loc.Instance.FormatTrayTooltip(
+            _masterPercent,
+            _masterMuted,
+            _masterDeviceTitle,
+            _micHasDevice,
+            _micDeviceTitle,
+            _micPercent,
+            _micMuted);
+
+        _trayIconHost.UpdateState(
+            tooltip,
+            _masterPercent,
+            _masterMuted,
+            IconAssets.GetAccentColor(),
+            showMicDot,
+            IconAssets.GetMicColor());
     }
 
     #endregion
@@ -816,13 +844,14 @@ public partial class MainWindow : Window
             MasterDeviceName.Text = master.DeviceTitle;
             MasterSlider.Value = master.VolumePercent;
             ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
-            UpdateTrayVisuals(master.VolumePercent, master.IsMuted, master.DeviceTitle);
 
             // 2. Активный микрофон
             var mic = _audioManager.GetDefaultCaptureVolume();
+            _micHasDevice = mic.HasDevice;
             _micMuted = mic.IsMuted;
             _micPercent = mic.VolumePercent;
             _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
+            _micDeviceTitle = mic.HasDevice ? mic.DeviceTitle : string.Empty;
             MainMicSection.Visibility = mic.HasDevice ? Visibility.Visible : Visibility.Collapsed;
             if (mic.HasDevice)
             {
@@ -830,6 +859,8 @@ public partial class MainWindow : Window
                 MainMicSlider.Value = mic.VolumePercent;
                 ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
             }
+
+            UpdateTrayVisualsFromCached();
 
             // 3. Приложения (видимые + скрытые)
             var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
@@ -1076,6 +1107,7 @@ public partial class MainWindow : Window
     {
         if (_audioManager == null) return;
         _audioManager.SetDefaultCommunicationsDevice(deviceId);
+        UpdateTrayVisuals();
         if (IsVisible && WindowState != WindowState.Minimized) RefreshCurrentView();
     }
 
@@ -1503,7 +1535,7 @@ public partial class MainWindow : Window
         _masterPercent = percent;
         ApplyMasterVisuals(percent, _masterMuted);
         _audioManager.SetMasterVolume(percent);
-        UpdateTrayVisuals(percent, _masterMuted, _masterDeviceTitle);
+        UpdateTrayVisualsFromCached();
     }
 
     private void MasterMute_Click(object sender, RoutedEventArgs e)
@@ -1521,6 +1553,7 @@ public partial class MainWindow : Window
         _micPercent = percent;
         ApplyMicVisuals(percent, _micMuted);
         _audioManager.SetCaptureVolume(_micDeviceId, percent);
+        UpdateTrayVisualsFromCached();
     }
 
     private void MainMicMute_Click(object sender, RoutedEventArgs e)

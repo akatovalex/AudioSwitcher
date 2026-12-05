@@ -27,12 +27,11 @@ public sealed class TrayIconHost : IDisposable
     private const uint NIM_MODIFY = 0x00000001;
     private const uint NIM_DELETE = 0x00000002;
     private const uint NIM_SETVERSION = 0x00000004;
-    private const uint NOTIFYICON_VERSION_4 = 4;
+    private const uint NOTIFYICON_VERSION = 3;
 
     private const uint NIF_MESSAGE = 0x00000001;
     private const uint NIF_ICON = 0x00000002;
     private const uint NIF_TIP = 0x00000004;
-    private const uint NIF_SHOWTIP = 0x00000080;
 
     private const int WH_MOUSE_LL = 14;
     private const int BI_RGB = 0;
@@ -55,6 +54,8 @@ public sealed class TrayIconHost : IDisposable
     private bool _lastIconMuted;
     private Color _lastIconFillColor;
     private Color _lastIconOutlineColor;
+    private bool _lastShowMicDot;
+    private Color _lastMicDotColor;
     private uint _hookThreadId;
     private IntPtr _mouseHookHandle;
     private long _lastDoubleClickTick;
@@ -86,7 +87,7 @@ public sealed class TrayIconHost : IDisposable
         _hwndSource.AddHook(WndProc);
 
         Color outline = ResolveTaskbarOutlineColor();
-        _hIcon = CreateMegaphoneHIcon(32, 0, true, IconAssets.GetAccentColor(), outline);
+        _hIcon = CreateMegaphoneHIcon(32, 0, true, IconAssets.GetAccentColor(), outline, false, IconAssets.GetMicColor());
         AddIcon();
         RefreshCachedIconRect(force: true);
 
@@ -101,50 +102,60 @@ public sealed class TrayIconHost : IDisposable
         _hookReady.Wait(500);
     }
 
-    public void UpdateTooltip(string text)
+    public void UpdateState(
+        string tooltip,
+        int volumePercent,
+        bool isMuted,
+        Color accentColor,
+        bool showMicDot,
+        Color micDotColor)
     {
         if (_disposed) return;
-        string trimmed = text.Length > 124 ? text[..124] : text;
-        if (string.Equals(_currentTip, trimmed, StringComparison.Ordinal))
-            return;
 
-        _currentTip = trimmed;
-        var data = CreateBaseNotifyData();
-        data.uFlags = NIF_TIP | NIF_SHOWTIP;
-        data.szTip = _currentTip;
-        Shell_NotifyIcon(NIM_MODIFY, ref data);
-    }
-
-    public void UpdateVolumeVisual(int volumePercent, bool isMuted, Color accentColor)
-    {
-        if (_disposed) return;
+        string trimmedTip = tooltip.Length > 127 ? tooltip[..127] : tooltip;
+        bool tipChanged = !string.Equals(_currentTip, trimmedTip, StringComparison.Ordinal);
 
         int clamped = Math.Clamp(volumePercent, 0, 100);
         bool effMuted = isMuted || clamped <= 0;
         Color outlineColor = ResolveTaskbarOutlineColor();
 
-        if (_lastIconVolume == clamped
-            && _lastIconMuted == effMuted
-            && _lastIconFillColor == accentColor
-            && _lastIconOutlineColor == outlineColor)
-        {
+        bool iconChanged = _lastIconVolume != clamped
+                           || _lastIconMuted != effMuted
+                           || _lastIconFillColor != accentColor
+                           || _lastIconOutlineColor != outlineColor
+                           || _lastShowMicDot != showMicDot
+                           || (showMicDot && _lastMicDotColor != micDotColor);
+
+        if (!tipChanged && !iconChanged)
             return;
+
+        IntPtr oldIcon = IntPtr.Zero;
+        uint flags = NIF_TIP;
+
+        if (tipChanged)
+            _currentTip = trimmedTip;
+
+        if (iconChanged)
+        {
+            IntPtr nextIcon = CreateMegaphoneHIcon(32, clamped, effMuted, accentColor, outlineColor, showMicDot, micDotColor);
+            if (nextIcon != IntPtr.Zero)
+            {
+                oldIcon = _hIcon;
+                _hIcon = nextIcon;
+                _lastIconVolume = clamped;
+                _lastIconMuted = effMuted;
+                _lastIconFillColor = accentColor;
+                _lastIconOutlineColor = outlineColor;
+                _lastShowMicDot = showMicDot;
+                _lastMicDotColor = micDotColor;
+                flags |= NIF_ICON;
+            }
         }
 
-        IntPtr nextIcon = CreateMegaphoneHIcon(32, clamped, effMuted, accentColor, outlineColor);
-        if (nextIcon == IntPtr.Zero)
-            return;
-
-        IntPtr oldIcon = _hIcon;
-        _hIcon = nextIcon;
-        _lastIconVolume = clamped;
-        _lastIconMuted = effMuted;
-        _lastIconFillColor = accentColor;
-        _lastIconOutlineColor = outlineColor;
-
         var data = CreateBaseNotifyData();
-        data.uFlags = NIF_ICON;
+        data.uFlags = flags;
         data.hIcon = _hIcon;
+        data.szTip = _currentTip;
         Shell_NotifyIcon(NIM_MODIFY, ref data);
 
         if (oldIcon != IntPtr.Zero)
@@ -207,13 +218,14 @@ public sealed class TrayIconHost : IDisposable
     private void AddIcon()
     {
         var data = CreateBaseNotifyData();
-        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         data.uCallbackMessage = WM_APP_TRAY;
         data.hIcon = _hIcon;
         data.szTip = _currentTip;
         Shell_NotifyIcon(NIM_ADD, ref data);
 
-        data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
+        data.uFlags = 0;
+        data.uTimeoutOrVersion = NOTIFYICON_VERSION;
         Shell_NotifyIcon(NIM_SETVERSION, ref data);
     }
 
@@ -342,13 +354,26 @@ public sealed class TrayIconHost : IDisposable
         return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
-    private static IntPtr CreateMegaphoneHIcon(int size, int volumePercent, bool isMuted, Color fillColor, Color outlineColor)
+    private static IntPtr CreateMegaphoneHIcon(
+        int size,
+        int volumePercent,
+        bool isMuted,
+        Color fillColor,
+        Color outlineColor,
+        bool showMicDot,
+        Color micDotColor)
     {
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
             dc.PushTransform(new ScaleTransform(size / 256.0, size / 256.0));
-            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing(volumePercent, isMuted, fillColor, outlineColor));
+            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing(
+                volumePercent,
+                isMuted,
+                fillColor,
+                outlineColor,
+                showMicDot,
+                micDotColor));
             dc.Pop();
         }
 

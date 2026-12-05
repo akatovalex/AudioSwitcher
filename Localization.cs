@@ -83,12 +83,35 @@ public sealed class Loc : INotifyPropertyChanged
     public string FormatDisabledHeader(int count) => $"{DisabledTitle} ({count})";
     public string FormatHiddenAppsHeader(int count) => $"{HiddenAppsTitle} ({count})";
 
-    public string FormatTrayTooltip(int volumePercent, bool isMuted, string deviceTitle)
+    public string FormatTrayTooltip(
+        int volumePercent,
+        bool isMuted,
+        string deviceTitle,
+        bool hasMic = false,
+        string? micTitle = null,
+        int micPercent = 0,
+        bool micMuted = false)
     {
         string volLine = (isMuted || volumePercent <= 0)
             ? (_isEn ? "Volume Mute" : "Громкость Выкл")
             : (_isEn ? $"Volume {volumePercent}%" : $"Громкость {volumePercent}%");
-        return $"{volLine}\n{deviceTitle}";
+
+        string outName = TruncateTipPart(deviceTitle, 46);
+
+        if (!hasMic || string.IsNullOrWhiteSpace(micTitle))
+            return $"{volLine}\n{outName}";
+
+        string micPrefix = _isEn ? "Mic: " : "Микрофон: ";
+        string micState = (micMuted || micPercent <= 0) ? MutedLabel : $"{micPercent}%";
+        string shortMic = TruncateTipPart(micTitle, 38);
+        return $"{volLine}\n{outName}\n{micPrefix}{shortMic} ({micState})";
+    }
+
+    private static string TruncateTipPart(string? text, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "-";
+        string trimmed = text.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed[..(maxLen - 1)] + "…";
     }
 
     public string FormatRouteTooltip(string? routedDeviceName) =>
