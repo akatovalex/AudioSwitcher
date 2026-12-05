@@ -43,13 +43,16 @@ public sealed class TrayIconHost : IDisposable
 
     private readonly Dispatcher _dispatcher;
     private readonly HwndSource _hwndSource;
-    private readonly IntPtr _hIcon;
     private readonly uint _taskbarCreatedMsg;
     private readonly LowLevelMouseProc _mouseHookProc;
     private readonly Thread _hookThread;
     private readonly ManualResetEventSlim _hookReady = new(false);
 
     private volatile RectSnapshot? _cachedIconRect;
+    private IntPtr _hIcon;
+    private int _lastIconVolume = -1;
+    private bool _lastIconMuted;
+    private Color _lastIconColor;
     private uint _hookThreadId;
     private IntPtr _mouseHookHandle;
     private long _lastDoubleClickTick;
@@ -80,7 +83,7 @@ public sealed class TrayIconHost : IDisposable
         _hwndSource = new HwndSource(parameters);
         _hwndSource.AddHook(WndProc);
 
-        _hIcon = CreateMegaphoneHIcon(32);
+        _hIcon = CreateMegaphoneHIcon(32, null, false, null);
         AddIcon();
         RefreshCachedIconRect(force: true);
 
@@ -107,6 +110,34 @@ public sealed class TrayIconHost : IDisposable
         data.uFlags = NIF_TIP | NIF_SHOWTIP;
         data.szTip = _currentTip;
         Shell_NotifyIcon(NIM_MODIFY, ref data);
+    }
+
+    public void UpdateVolumeVisual(int volumePercent, bool isMuted, Color accentColor)
+    {
+        if (_disposed) return;
+
+        int clamped = Math.Clamp(volumePercent, 0, 100);
+        bool effMuted = isMuted || clamped <= 0;
+        if (_lastIconVolume == clamped && _lastIconMuted == effMuted && _lastIconColor == accentColor)
+            return;
+
+        IntPtr nextIcon = CreateMegaphoneHIcon(32, clamped, effMuted, accentColor);
+        if (nextIcon == IntPtr.Zero)
+            return;
+
+        IntPtr oldIcon = _hIcon;
+        _hIcon = nextIcon;
+        _lastIconVolume = clamped;
+        _lastIconMuted = effMuted;
+        _lastIconColor = accentColor;
+
+        var data = CreateBaseNotifyData();
+        data.uFlags = NIF_ICON;
+        data.hIcon = _hIcon;
+        Shell_NotifyIcon(NIM_MODIFY, ref data);
+
+        if (oldIcon != IntPtr.Zero)
+            DestroyIcon(oldIcon);
     }
 
     public bool TryGetIconScreenRect(out RECT rect)
@@ -261,7 +292,6 @@ public sealed class TrayIconHost : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        // Выполняется в выделенном потоке без IPC и блокировок — мышь никогда не подвисает
         if (nCode >= 0 && (uint)wParam.ToInt64() == WM_MOUSEWHEEL)
         {
             var snap = _cachedIconRect;
@@ -287,13 +317,13 @@ public sealed class TrayIconHost : IDisposable
         return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
-    private static IntPtr CreateMegaphoneHIcon(int size)
+    private static IntPtr CreateMegaphoneHIcon(int size, int? volumePercent, bool isMuted, Color? fillColor)
     {
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
             dc.PushTransform(new ScaleTransform(size / 256.0, size / 256.0));
-            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing());
+            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing(volumePercent, isMuted, fillColor));
             dc.Pop();
         }
 
@@ -356,7 +386,10 @@ public sealed class TrayIconHost : IDisposable
         Shell_NotifyIcon(NIM_DELETE, ref data);
 
         if (_hIcon != IntPtr.Zero)
+        {
             DestroyIcon(_hIcon);
+            _hIcon = IntPtr.Zero;
+        }
 
         _hwndSource.RemoveHook(WndProc);
         _hwndSource.Dispose();

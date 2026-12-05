@@ -304,11 +304,13 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
                     <!-- Общая громкость текущего устройства -->
-                    <Border Grid.Row="0"
+                    <Border x:Name="MasterCard"
+                            Grid.Row="0"
                             Background="{DynamicResource CardBgBrush}"
                             BorderBrush="{DynamicResource CardBorderBrush}"
                             BorderThickness="1"
@@ -350,33 +352,145 @@
                                         Click="MasterMute_Click"
                                         Margin="0,0,6,0">
                                     <Viewbox Width="13" Height="13">
-                                        <Path x:Name="MasterMuteIcon"
-                                              Data="M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 15.5,8.5 A 5,5 0 0 1 15.5,15.5 M 18.5,5.5 A 9,9 0 0 1 18.5,18.5"
-                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                              StrokeThickness="1.8"
-                                              StrokeLineJoin="Round"
-                                              StrokeStartLineCap="Round"
-                                              StrokeEndLineCap="Round"
-                                              Fill="Transparent"/>
+                                        <Grid Width="24" Height="24">
+                                            <Path Data="{x:Static local:IconAssets.SpeakerBodyGeometry}"
+                                                  Fill="{DynamicResource AccentBrush}"
+                                                  IsHitTestVisible="False">
+                                                <Path.Clip>
+                                                    <RectangleGeometry x:Name="MasterFillClip" Rect="0,0,0,0"/>
+                                                </Path.Clip>
+                                            </Path>
+                                            <Path x:Name="MasterMuteIcon"
+                                                  Data="{x:Static local:IconAssets.SpeakerOnGeometry}"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.8"
+                                                  StrokeLineJoin="Round"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  Fill="Transparent"/>
+                                        </Grid>
                                     </Viewbox>
                                 </Button>
-                                <Slider x:Name="MasterSlider"
-                                        Grid.Column="1"
-                                        Style="{StaticResource MinimalSliderStyle}"
-                                        ValueChanged="MasterSlider_ValueChanged"/>
+
+                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                    <Border Height="7"
+                                            CornerRadius="3.5"
+                                            VerticalAlignment="Bottom"
+                                            Margin="0,0,0,1"
+                                            IsHitTestVisible="False"
+                                            Background="{DynamicResource MeterBarBrush}"
+                                            RenderTransformOrigin="0,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform x:Name="MasterMeterTransform" ScaleX="0" ScaleY="1"/>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                    <Slider x:Name="MasterSlider"
+                                            Style="{StaticResource MinimalSliderStyle}"
+                                            ValueChanged="MasterSlider_ValueChanged"/>
+                                </Grid>
                             </Grid>
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Grid.Row="1"
+                    <!-- Активный микрофон с живым индикатором уровня -->
+                    <StackPanel x:Name="MainMicSection" Grid.Row="1" Margin="0,8,0,0">
+                        <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=MicrophoneHeader}"
+                                   Foreground="{DynamicResource TextSubtleBrush}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Margin="4,0,0,4"/>
+                        <Border x:Name="MainMicCard"
+                                Background="{DynamicResource CardBgBrush}"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="10,7">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource CommsAccentBrush}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="MainMicDeviceName"
+                                               Grid.Column="1"
+                                               Text="-"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               FontSize="12"
+                                               FontWeight="Medium"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="MainMicPercentText"
+                                               Grid.Column="2"
+                                               Text="0%"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               FontSize="11"
+                                               FontWeight="Medium"
+                                               VerticalAlignment="Center"
+                                               Margin="6,0,0,0"/>
+                                </Grid>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button Style="{StaticResource MuteBtnStyle}"
+                                            Click="MainMicMute_Click"
+                                            Margin="0,0,6,0">
+                                        <Viewbox Width="13" Height="13">
+                                            <Grid Width="24" Height="24">
+                                                <Path Data="{x:Static local:IconAssets.MicBodyGeometry}"
+                                                      Fill="{DynamicResource CommsAccentBrush}"
+                                                      IsHitTestVisible="False">
+                                                    <Path.Clip>
+                                                        <RectangleGeometry x:Name="MainMicFillClip" Rect="0,0,0,0"/>
+                                                    </Path.Clip>
+                                                </Path>
+                                                <Path x:Name="MainMicMuteIcon"
+                                                      Data="{x:Static local:IconAssets.MicOnGeometry}"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="1.8"
+                                                      StrokeLineJoin="Round"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      Fill="Transparent"/>
+                                            </Grid>
+                                        </Viewbox>
+                                    </Button>
+
+                                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                                        <Border Height="7"
+                                                CornerRadius="3.5"
+                                                VerticalAlignment="Bottom"
+                                                Margin="0,0,0,1"
+                                                IsHitTestVisible="False"
+                                                Background="{DynamicResource CommsAccentBrush}"
+                                                Opacity="0.42"
+                                                RenderTransformOrigin="0,0.5">
+                                            <Border.RenderTransform>
+                                                <ScaleTransform x:Name="MainMicMeterTransform" ScaleX="0" ScaleY="1"/>
+                                            </Border.RenderTransform>
+                                        </Border>
+                                        <Slider x:Name="MainMicSlider"
+                                                Style="{StaticResource MinimalSliderStyle}"
+                                                ValueChanged="MainMicSlider_ValueChanged"/>
+                                    </Grid>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="2"
                                Text="{Binding Source={x:Static local:Loc.Instance}, Path=ApplicationsHeader}"
                                Foreground="{DynamicResource TextSubtleBrush}"
                                FontSize="10"
                                FontWeight="SemiBold"
-                               Margin="4,10,0,5"/>
+                               Margin="4,9,0,5"/>
 
                     <!-- Список приложений -->
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl x:Name="AppsList">
                                 <ItemsControl.ItemTemplate>
@@ -445,13 +559,22 @@
                                                             Click="AppMute_Click"
                                                             Margin="0,0,6,0">
                                                         <Viewbox Width="13" Height="13">
-                                                            <Path Data="{Binding MuteIconGeometry}"
-                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                                  StrokeThickness="1.8"
-                                                                  StrokeLineJoin="Round"
-                                                                  StrokeStartLineCap="Round"
-                                                                  StrokeEndLineCap="Round"
-                                                                  Fill="Transparent"/>
+                                                            <Grid Width="24" Height="24">
+                                                                <Path Data="{x:Static local:IconAssets.SpeakerBodyGeometry}"
+                                                                      Fill="{DynamicResource AccentBrush}"
+                                                                      IsHitTestVisible="False">
+                                                                    <Path.Clip>
+                                                                        <RectangleGeometry Rect="{Binding IconFillClipRect}"/>
+                                                                    </Path.Clip>
+                                                                </Path>
+                                                                <Path Data="{Binding MuteIconGeometry}"
+                                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                      StrokeThickness="1.8"
+                                                                      StrokeLineJoin="Round"
+                                                                      StrokeStartLineCap="Round"
+                                                                      StrokeEndLineCap="Round"
+                                                                      Fill="Transparent"/>
+                                                            </Grid>
                                                         </Viewbox>
                                                     </Button>
 
@@ -565,13 +688,13 @@
                         <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="3" Opacity="0.5"/>
                     </Border.Effect>
                     <StackPanel>
-                        <!-- Шрифты и иконки -->
+                        <!-- Масштаб (без - / +) -->
                         <Grid Margin="2,0,2,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=FontsAndIcons}"
+                            <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ScaleLabel}"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        FontSize="11.5"
                                        FontWeight="Medium"
@@ -602,40 +725,19 @@
                             </Button>
                         </Grid>
 
-                        <Grid Margin="2,0,2,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Viewbox Width="10" Height="10" Margin="0,0,7,0" VerticalAlignment="Center">
-                                <Path Data="M 4,12 L 20,12"
-                                      Stroke="{DynamicResource TextMutedBrush}"
-                                      StrokeThickness="2.4"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"/>
-                            </Viewbox>
-                            <Slider x:Name="ScaleSlider"
-                                    Grid.Column="1"
-                                    Minimum="80"
-                                    Maximum="180"
-                                    TickFrequency="5"
-                                    IsSnapToTickEnabled="True"
-                                    Value="100"
-                                    Style="{StaticResource MinimalSliderStyle}"
-                                    ValueChanged="ScaleSlider_ValueChanged"
-                                    PreviewMouseLeftButtonUp="ScaleSlider_PreviewMouseLeftButtonUp"
-                                    Thumb.DragCompleted="ScaleSlider_DragCompleted"/>
-                            <Viewbox Width="10" Height="10" Margin="7,0,0,0" VerticalAlignment="Center">
-                                <Path Data="M 12,4 L 12,20 M 4,12 L 20,12"
-                                      Stroke="{DynamicResource TextMutedBrush}"
-                                      StrokeThickness="2.4"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"/>
-                            </Viewbox>
-                        </Grid>
+                        <Slider x:Name="ScaleSlider"
+                                Margin="2,0,2,6"
+                                Minimum="80"
+                                Maximum="180"
+                                TickFrequency="5"
+                                IsSnapToTickEnabled="True"
+                                Value="100"
+                                Style="{StaticResource MinimalSliderStyle}"
+                                ValueChanged="ScaleSlider_ValueChanged"
+                                PreviewMouseLeftButtonUp="ScaleSlider_PreviewMouseLeftButtonUp"
+                                Thumb.DragCompleted="ScaleSlider_DragCompleted"/>
 
-                        <!-- Кнопка «Проверить звук» под ползунком шрифтов -->
+                        <!-- Кнопка «Проверить звук» под ползунком масштаба -->
                         <Button Style="{StaticResource PopupMenuBtnStyle}"
                                 Click="TestSound_Click"
                                 Margin="0,0,0,4">
@@ -656,7 +758,7 @@
 
                         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="2,3,2,6"/>
 
-                        <!-- Тема оформления: Авто + Динамическая (верхний ряд), Тёмная / Светлая / Vice City (нижний ряд) -->
+                        <!-- Тема оформления -->
                         <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLabel}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    FontSize="10.5"
@@ -736,7 +838,12 @@
                             </Border>
                         </Grid>
 
-                        <!-- В трей при закрытии + Автозапуск -->
+                        <!-- Поверх всех окон + В трей при закрытии + Автозапуск -->
+                        <CheckBox x:Name="AlwaysOnTopCheck"
+                                  Content="{Binding Source={x:Static local:Loc.Instance}, Path=AlwaysOnTop}"
+                                  Style="{StaticResource MinimalCheckBoxStyle}"
+                                  Checked="AlwaysOnTop_Changed"
+                                  Unchecked="AlwaysOnTop_Changed"/>
                         <CheckBox x:Name="MinimizeToTrayCheck"
                                   Content="{Binding Source={x:Static local:Loc.Instance}, Path=MinimizeToTray}"
                                   Style="{StaticResource MinimalCheckBoxStyle}"

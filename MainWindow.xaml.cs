@@ -38,6 +38,14 @@ public partial class MainWindow : Window
 
     private bool _isUpdatingUi;
     private bool _masterMuted;
+    private int _masterPercent;
+    private string? _masterDeviceId;
+    private string _masterDeviceTitle = "-";
+    private double _masterPeak;
+    private bool _micMuted;
+    private int _micPercent;
+    private string? _micDeviceId;
+    private double _micPeak;
     private bool _manualHeightOverride;
     private bool _isExplicitExit;
     private bool _runtimeInitialized;
@@ -58,6 +66,7 @@ public partial class MainWindow : Window
         _isUpdatingUi = true;
         InitializeComponent();
         Icon = IconAssets.CreateMegaphoneImageSource();
+        Topmost = _settings.AlwaysOnTop;
 
         AppsList.ItemsSource = _appSessions;
         ApplyTabSelection(_settings.LastTab);
@@ -79,7 +88,7 @@ public partial class MainWindow : Window
         };
 
         _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
-        _meterTimer.Tick += (_, _) => UpdateAppMeters();
+        _meterTimer.Tick += (_, _) => UpdateMeters();
 
         _audioChangeDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _audioChangeDebounceTimer.Tick += (_, _) =>
@@ -120,7 +129,7 @@ public partial class MainWindow : Window
         _trayIconHost.WheelSteps += OnTrayWheelSteps;
         _trayIconHost.SystemThemeOrWallpaperChanged += OnSystemThemeOrWallpaperChanged;
 
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
     }
 
     public void ShowMainWindow()
@@ -133,6 +142,7 @@ public partial class MainWindow : Window
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
 
+        Topmost = _settings.AlwaysOnTop;
         Activate();
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
@@ -218,7 +228,7 @@ public partial class MainWindow : Window
         if (_audioManager == null) return;
 
         _audioManager.AdjustMasterVolume(steps * 2);
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
 
         if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized)
             RefreshMixer();
@@ -241,7 +251,7 @@ public partial class MainWindow : Window
 
     private void ProcessDebouncedSystemAudioChange()
     {
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
 
         if (IsVisible && WindowState != WindowState.Minimized)
             RefreshCurrentView();
@@ -252,17 +262,26 @@ public partial class MainWindow : Window
 
     public void NotifyExternalAudioChange()
     {
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
         if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized)
             RefreshMixer();
     }
 
-    private void UpdateTrayTooltip()
+    private void UpdateTrayVisuals()
     {
         if (_audioManager == null || _trayIconHost == null) return;
 
         var master = _audioManager.GetMasterVolume(includeLoudness: false);
-        _trayIconHost.UpdateTooltip(Loc.Instance.FormatTrayTooltip(master.VolumePercent, master.IsMuted, master.DeviceTitle));
+        _masterDeviceTitle = master.DeviceTitle;
+        UpdateTrayVisuals(master.VolumePercent, master.IsMuted, master.DeviceTitle);
+    }
+
+    private void UpdateTrayVisuals(int volumePercent, bool isMuted, string deviceTitle)
+    {
+        if (_trayIconHost == null) return;
+
+        _trayIconHost.UpdateTooltip(Loc.Instance.FormatTrayTooltip(volumePercent, isMuted, deviceTitle));
+        _trayIconHost.UpdateVolumeVisual(volumePercent, isMuted, IconAssets.GetAccentColor());
     }
 
     #endregion
@@ -321,10 +340,13 @@ public partial class MainWindow : Window
         _mixerTimer.Stop();
         _meterTimer.Stop();
         _dragDevice = null;
+        _masterPeak = 0;
+        _micPeak = 0;
+        MasterMeterTransform.ScaleX = 0;
+        MainMicMeterTransform.ScaleX = 0;
 
         Hide();
 
-        // Освобождаем списки UI и временный кэш, пока главное окно скрыто в трее
         _appSessions.Clear();
         _peakBuffer.Clear();
         ActiveDevicesList.ItemsSource = null;
@@ -348,19 +370,56 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UpdateAppMeters()
+    private void UpdateMeters()
     {
-        if (!IsVisible || WindowState == WindowState.Minimized || TabMixer.IsChecked != true || _audioManager == null || _appSessions.Count == 0)
+        if (!IsVisible || WindowState == WindowState.Minimized || TabMixer.IsChecked != true || _audioManager == null)
             return;
 
-        _audioManager.GetSessionPeakLevels(_peakBuffer);
-        for (int i = 0; i < _appSessions.Count; i++)
+        // 1. Живой уровень основного выхода
+        float rawMaster = (_masterMuted || _masterPercent <= 0)
+            ? 0f
+            : _audioManager.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
+        _masterPeak = SmoothPeak(_masterPeak, rawMaster);
+        MasterMeterTransform.ScaleX = _masterPeak;
+        MasterCard.BorderBrush = _masterPeak > 0.015
+            ? ThemeManager.GetBrush("AccentSoftBorderBrush")
+            : ThemeManager.GetBrush("CardBorderBrush");
+
+        // 2. Живой уровень микрофона
+        if (MainMicSection.Visibility == Visibility.Visible)
         {
-            var app = _appSessions[i];
-            float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
-            app.UpdatePeakLevel(peak);
+            float rawMic = (_micMuted || _micPercent <= 0)
+                ? 0f
+                : _audioManager.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
+            _micPeak = SmoothPeak(_micPeak, rawMic);
+            MainMicMeterTransform.ScaleX = _micPeak;
+            MainMicCard.BorderBrush = _micPeak > 0.015
+                ? ThemeManager.GetBrush("CommsAccentBrush")
+                : ThemeManager.GetBrush("CardBorderBrush");
+        }
+
+        // 3. Живые уровни приложений
+        if (_appSessions.Count > 0)
+        {
+            _audioManager.GetSessionPeakLevels(_peakBuffer);
+            for (int i = 0; i < _appSessions.Count; i++)
+            {
+                var app = _appSessions[i];
+                float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+                app.UpdatePeakLevel(peak);
+            }
         }
     }
+
+    private static double SmoothPeak(double current, float raw)
+    {
+        double target = Math.Clamp(raw, 0f, 1f);
+        double next = target >= current ? target : current * 0.68;
+        return next < 0.01 ? 0.0 : next;
+    }
+
+    private static Rect SafeClipRect(Rect rect) =>
+        rect.IsEmpty ? new Rect(0, 0, 0, 0) : rect;
 
     private void SaveWindowPosition()
     {
@@ -524,6 +583,7 @@ public partial class MainWindow : Window
         LangRuBtn.IsChecked = !string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
         LangEnBtn.IsChecked = string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
 
+        AlwaysOnTopCheck.IsChecked = _settings.AlwaysOnTop;
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
         AutostartCheck.IsEnabled = StartupManager.CanRegister;
         AutostartCheck.IsChecked = StartupManager.IsEnabled();
@@ -533,6 +593,8 @@ public partial class MainWindow : Window
     {
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
+
+        UpdateTrayVisuals();
 
         if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized)
             RefreshMixer();
@@ -545,7 +607,7 @@ public partial class MainWindow : Window
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
 
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
         if (IsVisible && WindowState != WindowState.Minimized)
             RefreshCurrentView();
 
@@ -638,7 +700,8 @@ public partial class MainWindow : Window
 
     private void StretchForMixer()
     {
-        double baseInnerHeight = 175 + Math.Max(1, _appSessions.Count) * 63;
+        double micBlockH = MainMicSection.Visibility == Visibility.Visible ? 84 : 0;
+        double baseInnerHeight = 175 + micBlockH + Math.Max(1, _appSessions.Count) * 63;
         AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterShadowMargin));
     }
 
@@ -649,19 +712,32 @@ public partial class MainWindow : Window
         _isUpdatingUi = true;
         try
         {
+            // 1. Общая громкость
             var master = _audioManager.GetMasterVolume(includeLoudness: false);
             _masterMuted = master.IsMuted;
+            _masterPercent = master.VolumePercent;
+            _masterDeviceId = master.HasDevice ? master.DeviceId : null;
+            _masterDeviceTitle = master.DeviceTitle;
 
             MasterDeviceName.Text = master.DeviceTitle;
-            MasterPercentText.Text = master.IsMuted ? Loc.Instance.MutedLabel : $"{master.VolumePercent}%";
             MasterSlider.Value = master.VolumePercent;
-            MasterSlider.Foreground = master.IsMuted
-                ? ThemeManager.GetBrush("TextSubtleBrush")
-                : ThemeManager.GetBrush("AccentBrush");
-            MasterMuteIcon.Data = master.IsMuted
-                ? IconAssets.SpeakerOffGeometry
-                : IconAssets.SpeakerOnGeometry;
+            ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
+            UpdateTrayVisuals(master.VolumePercent, master.IsMuted, master.DeviceTitle);
 
+            // 2. Активный микрофон
+            var mic = _audioManager.GetDefaultCaptureVolume();
+            _micMuted = mic.IsMuted;
+            _micPercent = mic.VolumePercent;
+            _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
+            MainMicSection.Visibility = mic.HasDevice ? Visibility.Visible : Visibility.Collapsed;
+            if (mic.HasDevice)
+            {
+                MainMicDeviceName.Text = mic.DeviceTitle;
+                MainMicSlider.Value = mic.VolumePercent;
+                ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
+            }
+
+            // 3. Приложения
             var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
             var snapshots = _audioManager.GetAppSessions(activeOutputs);
 
@@ -706,9 +782,35 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ApplyMasterVisuals(int percent, bool isMuted)
+    {
+        bool effMuted = isMuted || percent <= 0;
+        MasterPercentText.Text = effMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        MasterSlider.Foreground = effMuted
+            ? ThemeManager.GetBrush("TextSubtleBrush")
+            : ThemeManager.GetBrush("AccentBrush");
+        MasterMuteIcon.Data = effMuted
+            ? IconAssets.SpeakerOffGeometry
+            : IconAssets.SpeakerOnGeometry;
+        MasterFillClip.Rect = SafeClipRect(IconAssets.CreateSpeakerFillClipRect(percent, isMuted));
+    }
+
+    private void ApplyMicVisuals(int percent, bool isMuted)
+    {
+        bool effMuted = isMuted || percent <= 0;
+        MainMicPercentText.Text = effMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        MainMicSlider.Foreground = effMuted
+            ? ThemeManager.GetBrush("TextSubtleBrush")
+            : ThemeManager.GetBrush("CommsAccentBrush");
+        MainMicMuteIcon.Data = effMuted
+            ? IconAssets.MicOffGeometry
+            : IconAssets.MicOnGeometry;
+        MainMicFillClip.Rect = SafeClipRect(IconAssets.CreateMicFillClipRect(percent, isMuted));
+    }
+
     #endregion
 
-    #region Settings Popup, Scale Slider (deferred), Theme, Language, Tray & Autostart
+    #region Settings Popup, Scale Slider (deferred), Theme, Language, AlwaysOnTop, Tray & Autostart
 
     private void GeneralSettings_Click(object sender, RoutedEventArgs e)
     {
@@ -803,6 +905,15 @@ public partial class MainWindow : Window
         Loc.Instance.SetLanguage(_settings.Language);
     }
 
+    private void AlwaysOnTop_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+
+        _settings.AlwaysOnTop = AlwaysOnTopCheck.IsChecked == true;
+        Topmost = _settings.AlwaysOnTop;
+        SettingsStore.Save(_settings);
+    }
+
     private void MinimizeToTray_Changed(object sender, RoutedEventArgs e)
     {
         if (_isUpdatingUi) return;
@@ -845,7 +956,7 @@ public partial class MainWindow : Window
     {
         if (_audioManager == null) return;
         _audioManager.SetDefaultDevice(deviceId);
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
         if (IsVisible && WindowState != WindowState.Minimized) RefreshCurrentView();
     }
 
@@ -882,7 +993,7 @@ public partial class MainWindow : Window
             RestartElevatedForAction("visibility", device.Id, enabled ? "1" : "0");
             return;
         }
-        UpdateTrayTooltip();
+        UpdateTrayVisuals();
         if (IsVisible && WindowState != WindowState.Minimized) RefreshCurrentView();
     }
 
@@ -1129,16 +1240,17 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region User Actions — Mixer & Per-App Routing
+    #region User Actions — Master, Microphone, Per-App Mixer & Routing
 
     private void MasterSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_isUpdatingUi || _audioManager == null) return;
 
         int percent = (int)Math.Round(e.NewValue);
-        MasterPercentText.Text = _masterMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        _masterPercent = percent;
+        ApplyMasterVisuals(percent, _masterMuted);
         _audioManager.SetMasterVolume(percent);
-        UpdateTrayTooltip();
+        UpdateTrayVisuals(percent, _masterMuted, _masterDeviceTitle);
     }
 
     private void MasterMute_Click(object sender, RoutedEventArgs e)
@@ -1146,7 +1258,23 @@ public partial class MainWindow : Window
         if (_audioManager == null) return;
         _audioManager.SetMasterMute(!_masterMuted);
         RefreshMixer();
-        UpdateTrayTooltip();
+    }
+
+    private void MainMicSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingUi || _audioManager == null) return;
+
+        int percent = (int)Math.Round(e.NewValue);
+        _micPercent = percent;
+        ApplyMicVisuals(percent, _micMuted);
+        _audioManager.SetCaptureVolume(_micDeviceId, percent);
+    }
+
+    private void MainMicMute_Click(object sender, RoutedEventArgs e)
+    {
+        if (_audioManager == null) return;
+        _audioManager.SetCaptureMute(_micDeviceId, !_micMuted);
+        RefreshMixer();
     }
 
     private void OnAppVolumeChangedByUser(AppSessionVm vm, int percent)

@@ -19,6 +19,7 @@ public sealed class AppSettings
     public double UiScale { get; set; } = 1.0;
     public string Theme { get; set; } = "Auto";
     public string Language { get; set; } = "RU";
+    public bool AlwaysOnTop { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> RenderOrder { get; set; } = new();
@@ -173,7 +174,6 @@ public static class StartupManager
             string? exePath = GetSafeExePath();
             if (exePath == null) return false;
 
-            // Путь строго в кавычках — защита от Unquoted Path Hijacking
             key.SetValue(AppValueName, $"\"{exePath}\" --tray", RegistryValueKind.String);
             return true;
         }

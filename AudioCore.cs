@@ -106,6 +106,7 @@ public sealed class AudioManager : IDisposable
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Guid IID_IAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
+    private static readonly Guid IID_IAudioMeterInformation = new("C02216F6-8C67-4B5B-9D00-D008E73E0064");
     private static readonly Guid IID_IAudioSessionManager2 = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
     private static readonly Guid IID_IAudioSystemEffectsPropertyStore = new("302ae7f9-d7e0-43e4-971b-1f8293613d2a");
 
@@ -188,7 +189,7 @@ public sealed class AudioManager : IDisposable
         DevicesChanged?.Invoke();
     }
 
-    #region Devices, Switching, Communications, Power & Immediate Loudness Equalization
+    #region Devices, Switching, Communications, Power & Safe Live Loudness Equalization
 
     public DeviceGroups GetDeviceGroups(
         EDataFlow flow,
@@ -504,13 +505,26 @@ public sealed class AudioManager : IDisposable
         bool anyUpdated = false;
         bool accessDenied = false;
 
-        // Используем отдельный временный PolicyConfigClient, чтобы фоновый перезапуск APO не держал блокировку UI
+        // Мягкое обновление без SetDeviceFormat и без выключения SysFx — не рвёт WASAPI-потоки (TeamSpeak и др.)
         var localClient = new PolicyConfigClient();
         try
         {
-            // 1. Запись в плоский FxProperties (Windows 10 / Realtek APO)
             if (localClient is IPolicyConfig config)
             {
+                // Если системные эффекты были полностью отключены в Windows, включаем их (0), но никогда не ставим 1
+                if (enable && TryGetFxProperty(config, deviceId, PKEY_DisableSysFx, out var disablePv))
+                {
+                    bool wasDisabled = disablePv.vt == VT_UI4 && disablePv.uintVal != 0;
+                    PropVariantClear(ref disablePv);
+                    if (wasDisabled)
+                    {
+                        var keyDisable = PKEY_DisableSysFx;
+                        var onPv = new PROPVARIANT { vt = VT_UI4, uintVal = 0 };
+                        config.SetPropertyValue(deviceId, 1, ref keyDisable, ref onPv);
+                    }
+                }
+
+                // 1. Запись в FxProperties (Windows 10/11 — уведомляет AudioSrv и APO без сброса устройства)
                 var keyMain = PKEY_LoudnessEq;
                 var mainPv = new PROPVARIANT { vt = VT_BOOL, boolVal = enable ? (short)-1 : (short)0 };
                 int hrFlat = config.SetPropertyValue(deviceId, 1, ref keyMain, ref mainPv);
@@ -521,14 +535,17 @@ public sealed class AudioManager : IDisposable
 
                 if (enable && hrFlat == 0)
                 {
-                    bool hasRelease = TryGetFxProperty(config, deviceId, PKEY_LoudnessReleaseTime, out var relPv);
-                    if (hasRelease) PropVariantClear(ref relPv);
-                    if (!hasRelease)
+                    uint releaseVal = 4;
+                    if (TryGetFxProperty(config, deviceId, PKEY_LoudnessReleaseTime, out var relPv))
                     {
-                        var keyRel = PKEY_LoudnessReleaseTime;
-                        var defaultRel = new PROPVARIANT { vt = VT_UI4, uintVal = 4 };
-                        config.SetPropertyValue(deviceId, 1, ref keyRel, ref defaultRel);
+                        if (relPv.vt == VT_UI4 && relPv.uintVal is >= 2 and <= 7)
+                            releaseVal = relPv.uintVal;
+                        PropVariantClear(ref relPv);
                     }
+
+                    var keyRel = PKEY_LoudnessReleaseTime;
+                    var writeRel = new PROPVARIANT { vt = VT_UI4, uintVal = releaseVal };
+                    config.SetPropertyValue(deviceId, 1, ref keyRel, ref writeRel);
                 }
 
                 if (TryGetFxProperty(config, deviceId, PKEY_LoudnessEqAlt, out var altExisting))
@@ -546,7 +563,7 @@ public sealed class AudioManager : IDisposable
                 }
             }
 
-            // 2. Windows 11: запись в FxProperties\{instance-guid}\User через IAudioSystemEffectsPropertyStore
+            // 2. Windows 11: Commit в User PropertyStore (мгновенно уведомляет активный APO в реальном времени)
             if (_enumerator.GetDevice(deviceId, out var device) == 0 && device != null)
             {
                 try
@@ -565,10 +582,6 @@ public sealed class AudioManager : IDisposable
                     SafeFinalRelease(device);
                 }
             }
-
-            // 3. Немедленный перезапуск APO-графа на текущем устройстве без смены выхода
-            if (anyUpdated && localClient is IPolicyConfig reloadConfig)
-                ForceReloadAudioEffects(reloadConfig, deviceId);
         }
         finally
         {
@@ -579,40 +592,6 @@ public sealed class AudioManager : IDisposable
             return E_ACCESSDENIED;
 
         return anyUpdated ? 0 : (accessDenied ? E_ACCESSDENIED : -1);
-    }
-
-    private static void ForceReloadAudioEffects(IPolicyConfig config, string deviceId)
-    {
-        try
-        {
-            var keyDisable = PKEY_DisableSysFx;
-            var offPv = new PROPVARIANT { vt = VT_UI4, uintVal = 1 };
-            var onPv = new PROPVARIANT { vt = VT_UI4, uintVal = 0 };
-
-            if (config.SetPropertyValue(deviceId, 1, ref keyDisable, ref offPv) == 0)
-            {
-                Thread.Sleep(25);
-                config.SetPropertyValue(deviceId, 1, ref keyDisable, ref onPv);
-            }
-        }
-        catch { }
-
-        IntPtr devFormat = IntPtr.Zero;
-        IntPtr mixFormat = IntPtr.Zero;
-        try
-        {
-            if (config.GetDeviceFormat(deviceId, 0, out devFormat) == 0 && devFormat != IntPtr.Zero)
-            {
-                config.GetMixFormat(deviceId, out mixFormat);
-                config.SetDeviceFormat(deviceId, devFormat, mixFormat);
-            }
-        }
-        catch { }
-        finally
-        {
-            if (devFormat != IntPtr.Zero) Marshal.FreeCoTaskMem(devFormat);
-            if (mixFormat != IntPtr.Zero) Marshal.FreeCoTaskMem(mixFormat);
-        }
     }
 
     private List<Guid> GetFxContextGuidsCached(string deviceId)
@@ -758,16 +737,16 @@ public sealed class AudioManager : IDisposable
                 if (enable)
                 {
                     var relKey = PKEY_LoudnessReleaseTime;
+                    uint releaseVal = 4;
                     if (userStore.GetValue(ref relKey, out var existingRel) == 0)
                     {
-                        bool empty = existingRel.vt == VT_EMPTY;
+                        if (existingRel.vt == VT_UI4 && existingRel.uintVal is >= 2 and <= 7)
+                            releaseVal = existingRel.uintVal;
                         PropVariantClear(ref existingRel);
-                        if (empty)
-                        {
-                            var relPv = new PROPVARIANT { vt = VT_UI4, uintVal = 4 };
-                            userStore.SetValue(ref relKey, ref relPv);
-                        }
                     }
+
+                    var relPv = new PROPVARIANT { vt = VT_UI4, uintVal = releaseVal };
+                    userStore.SetValue(ref relKey, ref relPv);
                 }
 
                 return userStore.Commit();
@@ -829,47 +808,145 @@ public sealed class AudioManager : IDisposable
 
     #endregion
 
-    #region Master & Microphone Volume + Stereo Test Sound
+    #region Master, Microphone Volume, Live Peak Meters & Stereo Test Sound
 
     public MasterVolumeInfo GetMasterVolume(bool includeLoudness = false) =>
-        GetEndpointVolume(EDataFlow.eRender, Loc.Instance.NoActiveDeviceShort, includeLoudness);
+        GetEndpointVolume(EDataFlow.eRender, ERole.eConsole, Loc.Instance.NoActiveDeviceShort, includeLoudness);
 
-    public MasterVolumeInfo GetDefaultCaptureVolume() =>
-        GetEndpointVolume(EDataFlow.eCapture, Loc.Instance.NoActiveMicShort, includeLoudness: false);
-
-    public void SetMasterVolume(int percent) => SetEndpointVolume(EDataFlow.eRender, percent);
-    public void SetMasterMute(bool muted) => SetEndpointMute(EDataFlow.eRender, muted);
-
-    public void SetCaptureVolume(int percent) => SetEndpointVolume(EDataFlow.eCapture, percent);
-    public void SetCaptureMute(bool muted) => SetEndpointMute(EDataFlow.eCapture, muted);
-
-    private MasterVolumeInfo GetEndpointVolume(EDataFlow flow, string emptyTitle, bool includeLoudness)
+    public MasterVolumeInfo GetDefaultCaptureVolume()
     {
-        if (_enumerator.GetDefaultAudioEndpoint(flow, ERole.eConsole, out var device) != 0 || device == null)
+        // Если для связи (TeamSpeak/Discord) выбран отдельный микрофон и он сейчас активно пишет звук — управляем им
+        string? consoleId = GetDefaultDeviceId(EDataFlow.eCapture, ERole.eConsole);
+        string? commsId = GetDefaultDeviceId(EDataFlow.eCapture, ERole.eCommunications);
+
+        if (!string.IsNullOrEmpty(commsId)
+            && !string.Equals(consoleId, commsId, StringComparison.OrdinalIgnoreCase)
+            && HasActiveSession(commsId)
+            && (string.IsNullOrEmpty(consoleId) || !HasActiveSession(consoleId)))
+        {
+            return GetEndpointVolumeById(commsId, EDataFlow.eCapture, Loc.Instance.NoActiveMicShort, includeLoudness: false);
+        }
+
+        return GetEndpointVolume(EDataFlow.eCapture, ERole.eConsole, Loc.Instance.NoActiveMicShort, includeLoudness: false);
+    }
+
+    public void SetMasterVolume(int percent) => SetEndpointVolumeByRole(EDataFlow.eRender, ERole.eConsole, percent);
+    public void SetMasterMute(bool muted) => SetEndpointMuteByRole(EDataFlow.eRender, ERole.eConsole, muted);
+
+    public void SetCaptureVolume(string? deviceId, int percent)
+    {
+        if (IsValidEndpointId(deviceId))
+            SetEndpointVolumeById(deviceId!, percent);
+        else
+            SetEndpointVolumeByRole(EDataFlow.eCapture, ERole.eConsole, percent);
+    }
+
+    public void SetCaptureMute(string? deviceId, bool muted)
+    {
+        if (IsValidEndpointId(deviceId))
+            SetEndpointMuteById(deviceId!, muted);
+        else
+            SetEndpointMuteByRole(EDataFlow.eCapture, ERole.eConsole, muted);
+    }
+
+    public float GetEndpointPeakLevel(EDataFlow flow, string? deviceId = null)
+    {
+        IMMDevice? device = null;
+        if (IsValidEndpointId(deviceId))
+        {
+            if (_enumerator.GetDevice(deviceId!, out device) != 0)
+                device = null;
+        }
+
+        if (device == null)
+        {
+            if (_enumerator.GetDefaultAudioEndpoint(flow, ERole.eConsole, out device) != 0 || device == null)
+                return 0f;
+        }
+
+        try
+        {
+            Guid iid = IID_IAudioMeterInformation;
+            if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioMeterInformation meter)
+            {
+                try
+                {
+                    return meter.GetPeakValue(out float peak) == 0 ? peak : 0f;
+                }
+                finally
+                {
+                    SafeFinalRelease(meter);
+                }
+            }
+        }
+        finally
+        {
+            SafeFinalRelease(device);
+        }
+
+        return 0f;
+    }
+
+    private bool HasActiveSession(string deviceId)
+    {
+        if (_enumerator.GetDevice(deviceId, out var device) != 0 || device == null)
+            return false;
+
+        try
+        {
+            Guid iid = IID_IAudioSessionManager2;
+            if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object mgrObj) != 0 || mgrObj is not IAudioSessionManager2 mgr)
+                return false;
+
+            try
+            {
+                if (mgr.GetSessionEnumerator(out var enumerator) != 0 || enumerator == null)
+                    return false;
+
+                try
+                {
+                    enumerator.GetCount(out int count);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (enumerator.GetSession(i, out var ctrl) != 0 || ctrl == null)
+                            continue;
+                        try
+                        {
+                            if (ctrl.GetState(out AudioSessionState state) == 0 && state == AudioSessionState.Active)
+                                return true;
+                        }
+                        finally
+                        {
+                            SafeFinalRelease(ctrl);
+                        }
+                    }
+                }
+                finally
+                {
+                    SafeFinalRelease(enumerator);
+                }
+            }
+            finally
+            {
+                SafeFinalRelease(mgr);
+            }
+        }
+        finally
+        {
+            SafeFinalRelease(device);
+        }
+
+        return false;
+    }
+
+    private MasterVolumeInfo GetEndpointVolume(EDataFlow flow, ERole role, string emptyTitle, bool includeLoudness)
+    {
+        if (_enumerator.GetDefaultAudioEndpoint(flow, role, out var device) != 0 || device == null)
             return new MasterVolumeInfo(null, emptyTitle, 0, true, false, false);
 
         try
         {
-            device.GetId(out string id);
-            var (title, _) = SplitDeviceName(GetFriendlyName(device));
-            bool loudnessOn = includeLoudness && flow == EDataFlow.eRender && GetLoudnessEqualization(device, id);
-
-            Guid iid = IID_IAudioEndpointVolume;
-            if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioEndpointVolume vol)
-            {
-                try
-                {
-                    vol.GetMasterVolumeLevelScalar(out float scalar);
-                    vol.GetMute(out bool muted);
-                    return new MasterVolumeInfo(id, title, (int)Math.Round(scalar * 100f), muted, true, loudnessOn);
-                }
-                finally
-                {
-                    SafeFinalRelease(vol);
-                }
-            }
-
-            return new MasterVolumeInfo(id, title, 0, false, false, loudnessOn);
+            return ReadVolumeFromDevice(device, flow, includeLoudness);
         }
         finally
         {
@@ -877,26 +954,14 @@ public sealed class AudioManager : IDisposable
         }
     }
 
-    private void SetEndpointVolume(EDataFlow flow, int percent)
+    private MasterVolumeInfo GetEndpointVolumeById(string deviceId, EDataFlow flow, string emptyTitle, bool includeLoudness)
     {
-        if (_enumerator.GetDefaultAudioEndpoint(flow, ERole.eConsole, out var device) != 0 || device == null)
-            return;
+        if (_enumerator.GetDevice(deviceId, out var device) != 0 || device == null)
+            return new MasterVolumeInfo(null, emptyTitle, 0, true, false, false);
 
         try
         {
-            Guid iid = IID_IAudioEndpointVolume;
-            if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioEndpointVolume vol)
-            {
-                try
-                {
-                    Guid ctx = Guid.Empty;
-                    vol.SetMasterVolumeLevelScalar(Math.Clamp(percent, 0, 100) / 100f, ref ctx);
-                }
-                finally
-                {
-                    SafeFinalRelease(vol);
-                }
-            }
+            return ReadVolumeFromDevice(device, flow, includeLoudness);
         }
         finally
         {
@@ -904,30 +969,140 @@ public sealed class AudioManager : IDisposable
         }
     }
 
-    private void SetEndpointMute(EDataFlow flow, bool muted)
+    private MasterVolumeInfo ReadVolumeFromDevice(IMMDevice device, EDataFlow flow, bool includeLoudness)
     {
-        if (_enumerator.GetDefaultAudioEndpoint(flow, ERole.eConsole, out var device) != 0 || device == null)
+        device.GetId(out string id);
+        var (title, _) = SplitDeviceName(GetFriendlyName(device));
+        bool loudnessOn = includeLoudness && flow == EDataFlow.eRender && GetLoudnessEqualization(device, id);
+
+        Guid iid = IID_IAudioEndpointVolume;
+        if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioEndpointVolume vol)
+        {
+            try
+            {
+                vol.GetMasterVolumeLevelScalar(out float scalar);
+                vol.GetMute(out bool muted);
+                return new MasterVolumeInfo(id, title, (int)Math.Round(scalar * 100f), muted, true, loudnessOn);
+            }
+            finally
+            {
+                SafeFinalRelease(vol);
+            }
+        }
+
+        return new MasterVolumeInfo(id, title, 0, false, false, loudnessOn);
+    }
+
+    private void SetEndpointVolumeByRole(EDataFlow flow, ERole role, int percent)
+    {
+        if (_enumerator.GetDefaultAudioEndpoint(flow, role, out var device) != 0 || device == null)
             return;
 
         try
         {
-            Guid iid = IID_IAudioEndpointVolume;
-            if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) == 0 && obj is IAudioEndpointVolume vol)
+            ApplyVolumeToDevice(device, percent);
+        }
+        finally
+        {
+            SafeFinalRelease(device);
+        }
+    }
+
+    private void SetEndpointVolumeById(string deviceId, int percent)
+    {
+        if (_enumerator.GetDevice(deviceId, out var device) != 0 || device == null)
+            return;
+
+        try
+        {
+            ApplyVolumeToDevice(device, percent);
+        }
+        finally
+        {
+            SafeFinalRelease(device);
+        }
+    }
+
+    private static void ApplyVolumeToDevice(IMMDevice device, int percent)
+    {
+        Guid iid = IID_IAudioEndpointVolume;
+        if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) != 0 || obj is not IAudioEndpointVolume vol)
+            return;
+
+        try
+        {
+            float scalar = Math.Clamp(percent, 0, 100) / 100f;
+            Guid ctx = Guid.Empty;
+            int hr = vol.SetMasterVolumeLevelScalar(scalar, ref ctx);
+
+            // Резервная запись по каналам и в дБ для USB/драйверов, игнорирующих скалярный мастер-уровень
+            bool mismatch = hr != 0
+                            || (vol.GetMasterVolumeLevelScalar(out float actual) == 0 && Math.Abs(actual - scalar) > 0.025f);
+            if (mismatch)
             {
-                try
+                if (vol.GetChannelCount(out uint chCount) == 0 && chCount > 0)
                 {
-                    Guid ctx = Guid.Empty;
-                    vol.SetMute(muted, ref ctx);
+                    for (uint ch = 0; ch < chCount; ch++)
+                        vol.SetChannelVolumeLevelScalar(ch, scalar, ref ctx);
                 }
-                finally
+
+                if (vol.GetMasterVolumeLevelScalar(out float afterCh) == 0 && Math.Abs(afterCh - scalar) > 0.025f
+                    && vol.GetVolumeRange(out float minDb, out float maxDb, out _) == 0 && maxDb > minDb)
                 {
-                    SafeFinalRelease(vol);
+                    vol.SetMasterVolumeLevel(minDb + (maxDb - minDb) * scalar, ref ctx);
                 }
             }
         }
         finally
         {
+            SafeFinalRelease(vol);
+        }
+    }
+
+    private void SetEndpointMuteByRole(EDataFlow flow, ERole role, bool muted)
+    {
+        if (_enumerator.GetDefaultAudioEndpoint(flow, role, out var device) != 0 || device == null)
+            return;
+
+        try
+        {
+            ApplyMuteToDevice(device, muted);
+        }
+        finally
+        {
             SafeFinalRelease(device);
+        }
+    }
+
+    private void SetEndpointMuteById(string deviceId, bool muted)
+    {
+        if (_enumerator.GetDevice(deviceId, out var device) != 0 || device == null)
+            return;
+
+        try
+        {
+            ApplyMuteToDevice(device, muted);
+        }
+        finally
+        {
+            SafeFinalRelease(device);
+        }
+    }
+
+    private static void ApplyMuteToDevice(IMMDevice device, bool muted)
+    {
+        Guid iid = IID_IAudioEndpointVolume;
+        if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) != 0 || obj is not IAudioEndpointVolume vol)
+            return;
+
+        try
+        {
+            Guid ctx = Guid.Empty;
+            vol.SetMute(muted, ref ctx);
+        }
+        finally
+        {
+            SafeFinalRelease(vol);
         }
     }
 

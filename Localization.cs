@@ -60,7 +60,7 @@ public sealed class Loc : INotifyPropertyChanged
     public string FavoriteTooltip => _isEn ? "Favorite" : "Избранное";
     public string ResetScaleTooltip => _isEn ? "Reset scale to 100%" : "Сбросить масштаб на 100%";
 
-    public string FontsAndIcons => _isEn ? "Fonts & icons" : "Шрифты и иконки";
+    public string ScaleLabel => _isEn ? "Scale" : "Масштаб";
     public string TestSound => _isEn ? "Test sound" : "Проверить звук";
     public string ThemeLabel => _isEn ? "Theme" : "Тема";
     public string ThemeAuto => _isEn ? "Auto" : "Авто";
@@ -69,6 +69,7 @@ public sealed class Loc : INotifyPropertyChanged
     public string ThemeLight => _isEn ? "Light" : "Светлая";
     public string ThemeViceCity => "Vice City";
     public string LanguageLabel => _isEn ? "Language" : "Язык";
+    public string AlwaysOnTop => _isEn ? "Always on top" : "Поверх всех окон";
     public string MinimizeToTray => _isEn ? "Minimize to tray on close" : "В трей при закрытии";
     public string AutostartWindows => _isEn ? "Start with Windows" : "Автозапуск с Windows";
     public string ClassicSounds => _isEn ? "Sound Panel" : "Звуки";
@@ -80,7 +81,7 @@ public sealed class Loc : INotifyPropertyChanged
 
     public string FormatTrayTooltip(int volumePercent, bool isMuted, string deviceTitle)
     {
-        string volLine = isMuted
+        string volLine = (isMuted || volumePercent <= 0)
             ? (_isEn ? "Volume Mute" : "Громкость Выкл")
             : (_isEn ? $"Volume {volumePercent}%" : $"Громкость {volumePercent}%");
         return $"{volLine}\n{deviceTitle}";

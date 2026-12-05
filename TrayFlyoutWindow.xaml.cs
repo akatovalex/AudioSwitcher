@@ -33,9 +33,14 @@ public partial class TrayFlyoutWindow : Window
     private double _uiScale = 1.0;
     private bool _isUpdatingUi;
     private bool _masterMuted;
+    private int _masterPercent;
     private bool _masterLoudnessOn;
     private string? _masterDeviceId;
+    private double _masterPeak;
     private bool _micMuted;
+    private int _micPercent;
+    private string? _micDeviceId;
+    private double _micPeak;
     private bool _isContextMenuOpen;
     private bool _isDraggingDevice;
     private Point _dragStartPoint;
@@ -58,7 +63,7 @@ public partial class TrayFlyoutWindow : Window
         };
 
         _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
-        _meterTimer.Tick += (_, _) => UpdateAppMeters();
+        _meterTimer.Tick += (_, _) => UpdateMeters();
     }
 
     public void OpenFlyout(TrayFlyoutMode mode, double scale, TrayIconHost.RECT? iconRect)
@@ -102,11 +107,14 @@ public partial class TrayFlyoutWindow : Window
         _refreshTimer.Stop();
         _meterTimer.Stop();
         _dragDevice = null;
+        _micPeak = 0;
+        _masterPeak = 0;
+        TrayMicMeterTransform.ScaleX = 0;
+        TrayMasterMeterTransform.ScaleX = 0;
 
         if (IsVisible)
             Hide();
 
-        // Освобождаем списки при скрытии для минимального потребления ОЗУ в фоне
         _apps.Clear();
         _peakBuffer.Clear();
         TrayActiveDevicesList.ItemsSource = null;
@@ -142,59 +150,86 @@ public partial class TrayFlyoutWindow : Window
             PositionNearTray(_lastAnchorRect);
     }
 
-    private void UpdateAppMeters()
+    private void UpdateMeters()
     {
         var audio = _controller.AudioManagerInstance;
-        if (!IsVisible || _mode != TrayFlyoutMode.Mixer || audio == null || _apps.Count == 0)
+        if (!IsVisible || _mode != TrayFlyoutMode.Mixer || audio == null)
             return;
 
-        audio.GetSessionPeakLevels(_peakBuffer);
-        for (int i = 0; i < _apps.Count; i++)
+        // 1. Живой уровень микрофона
+        if (TrayMicSection.Visibility == Visibility.Visible)
         {
-            var app = _apps[i];
-            float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
-            app.UpdatePeakLevel(peak);
+            float rawMic = (_micMuted || _micPercent <= 0)
+                ? 0f
+                : audio.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
+            _micPeak = SmoothPeak(_micPeak, rawMic);
+            TrayMicMeterTransform.ScaleX = _micPeak;
+            TrayMicCard.BorderBrush = _micPeak > 0.015
+                ? ThemeManager.GetBrush("CommsAccentBrush")
+                : ThemeManager.GetBrush("CardBorderBrush");
+        }
+
+        // 2. Живой уровень общего вывода
+        float rawMaster = (_masterMuted || _masterPercent <= 0)
+            ? 0f
+            : audio.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
+        _masterPeak = SmoothPeak(_masterPeak, rawMaster);
+        TrayMasterMeterTransform.ScaleX = _masterPeak;
+        TrayMasterCard.BorderBrush = _masterPeak > 0.015
+            ? ThemeManager.GetBrush("AccentSoftBorderBrush")
+            : ThemeManager.GetBrush("CardBorderBrush");
+
+        // 3. Живые уровни приложений
+        if (_apps.Count > 0)
+        {
+            audio.GetSessionPeakLevels(_peakBuffer);
+            for (int i = 0; i < _apps.Count; i++)
+            {
+                var app = _apps[i];
+                float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+                app.UpdatePeakLevel(peak);
+            }
         }
     }
+
+    private static double SmoothPeak(double current, float raw)
+    {
+        double target = Math.Clamp(raw, 0f, 1f);
+        double next = target >= current ? target : current * 0.68;
+        return next < 0.01 ? 0.0 : next;
+    }
+
+    private static Rect SafeClipRect(Rect rect) =>
+        rect.IsEmpty ? new Rect(0, 0, 0, 0) : rect;
 
     private void RefreshMixer(AudioManager audio)
     {
         _isUpdatingUi = true;
         try
         {
-            // 1. Активный микрофон (сверху над приложениями)
+            // 1. Активный микрофон
             var mic = audio.GetDefaultCaptureVolume();
             _micMuted = mic.IsMuted;
+            _micPercent = mic.VolumePercent;
+            _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
             TrayMicSection.Visibility = mic.HasDevice ? Visibility.Visible : Visibility.Collapsed;
             if (mic.HasDevice)
             {
                 TrayMicDeviceName.Text = mic.DeviceTitle;
-                TrayMicPercentText.Text = mic.IsMuted ? Loc.Instance.MutedLabel : $"{mic.VolumePercent}%";
                 TrayMicSlider.Value = mic.VolumePercent;
-                TrayMicSlider.Foreground = mic.IsMuted
-                    ? ThemeManager.GetBrush("TextSubtleBrush")
-                    : ThemeManager.GetBrush("CommsAccentBrush");
-                TrayMicMuteIcon.Data = mic.IsMuted
-                    ? IconAssets.MicOffGeometry
-                    : IconAssets.MicOnGeometry;
+                ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
             }
 
-            // 2. Общая громкость + статус выравнивания громкости
+            // 2. Общая громкость + выравнивание громкости
             var master = audio.GetMasterVolume(includeLoudness: true);
             _masterMuted = master.IsMuted;
+            _masterPercent = master.VolumePercent;
             _masterDeviceId = master.HasDevice ? master.DeviceId : null;
             _masterLoudnessOn = master.IsLoudnessEqEnabled;
 
             TrayMasterDeviceName.Text = master.DeviceTitle;
-            TrayMasterPercentText.Text = master.IsMuted ? Loc.Instance.MutedLabel : $"{master.VolumePercent}%";
             TrayMasterSlider.Value = master.VolumePercent;
-            TrayMasterSlider.Foreground = master.IsMuted
-                ? ThemeManager.GetBrush("TextSubtleBrush")
-                : ThemeManager.GetBrush("AccentBrush");
-            TrayMasterMuteIcon.Data = master.IsMuted
-                ? IconAssets.SpeakerOffGeometry
-                : IconAssets.SpeakerOnGeometry;
-
+            ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
             UpdateMasterLoudnessVisual(master.HasDevice, master.IsLoudnessEqEnabled);
 
             // 3. Приложения
@@ -239,6 +274,32 @@ public partial class TrayFlyoutWindow : Window
         {
             _isUpdatingUi = false;
         }
+    }
+
+    private void ApplyMicVisuals(int percent, bool isMuted)
+    {
+        bool effMuted = isMuted || percent <= 0;
+        TrayMicPercentText.Text = effMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        TrayMicSlider.Foreground = effMuted
+            ? ThemeManager.GetBrush("TextSubtleBrush")
+            : ThemeManager.GetBrush("CommsAccentBrush");
+        TrayMicMuteIcon.Data = effMuted
+            ? IconAssets.MicOffGeometry
+            : IconAssets.MicOnGeometry;
+        TrayMicFillClip.Rect = SafeClipRect(IconAssets.CreateMicFillClipRect(percent, isMuted));
+    }
+
+    private void ApplyMasterVisuals(int percent, bool isMuted)
+    {
+        bool effMuted = isMuted || percent <= 0;
+        TrayMasterPercentText.Text = effMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        TrayMasterSlider.Foreground = effMuted
+            ? ThemeManager.GetBrush("TextSubtleBrush")
+            : ThemeManager.GetBrush("AccentBrush");
+        TrayMasterMuteIcon.Data = effMuted
+            ? IconAssets.SpeakerOffGeometry
+            : IconAssets.SpeakerOnGeometry;
+        TrayMasterFillClip.Rect = SafeClipRect(IconAssets.CreateSpeakerFillClipRect(percent, isMuted));
     }
 
     private void UpdateMasterLoudnessVisual(bool hasDevice, bool enabled)
@@ -400,8 +461,10 @@ public partial class TrayFlyoutWindow : Window
         if (_isUpdatingUi || audio == null) return;
 
         int percent = (int)Math.Round(e.NewValue);
-        TrayMicPercentText.Text = _micMuted ? Loc.Instance.MutedLabel : $"{percent}%";
-        audio.SetCaptureVolume(percent);
+        _micPercent = percent;
+        ApplyMicVisuals(percent, _micMuted);
+        audio.SetCaptureVolume(_micDeviceId, percent);
+        _controller.NotifyExternalAudioChange();
     }
 
     private void MicMute_Click(object sender, RoutedEventArgs e)
@@ -409,8 +472,9 @@ public partial class TrayFlyoutWindow : Window
         var audio = _controller.AudioManagerInstance;
         if (audio == null) return;
 
-        audio.SetCaptureMute(!_micMuted);
+        audio.SetCaptureMute(_micDeviceId, !_micMuted);
         RefreshContent(reposition: false);
+        _controller.NotifyExternalAudioChange();
     }
 
     private void MasterSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -419,7 +483,8 @@ public partial class TrayFlyoutWindow : Window
         if (_isUpdatingUi || audio == null) return;
 
         int percent = (int)Math.Round(e.NewValue);
-        TrayMasterPercentText.Text = _masterMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        _masterPercent = percent;
+        ApplyMasterVisuals(percent, _masterMuted);
         audio.SetMasterVolume(percent);
         _controller.NotifyExternalAudioChange();
     }
@@ -530,7 +595,12 @@ public partial class TrayFlyoutWindow : Window
         }
 
         _isContextMenuOpen = true;
-        menu.Closed += (_, _) => _isContextMenuOpen = false;
+        menu.Closed += (_, _) =>
+        {
+            _isContextMenuOpen = false;
+            menu.Items.Clear();
+            menu.PlacementTarget = null;
+        };
         menu.IsOpen = true;
     }
 
