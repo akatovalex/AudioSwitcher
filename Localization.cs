@@ -33,6 +33,7 @@ public sealed class Loc : INotifyPropertyChanged
     public string ApplicationsHeader => _isEn ? "APPLICATIONS" : "ПРИЛОЖЕНИЯ";
     public string OfflineFavoritesHeader => _isEn ? "FAVORITES · OFFLINE" : "ИЗБРАННЫЕ · НЕАКТИВНЫ";
     public string DisabledTitle => _isEn ? "Disabled" : "Отключённые";
+    public string HiddenAppsTitle => _isEn ? "Hidden" : "Скрытые";
     public string NoAppsText => _isEn ? "No active audio sessions" : "Нет активных аудиосессий";
     public string NoActiveDevicesText => _isEn ? "No active devices" : "Нет активных устройств";
     public string NoActiveDeviceShort => _isEn ? "No active device" : "Нет активного устройства";
@@ -58,6 +59,8 @@ public sealed class Loc : INotifyPropertyChanged
     public string DisableDeviceTooltip => _isEn ? "Disable device" : "Отключить устройство";
     public string EnableDeviceTooltip => _isEn ? "Enable device" : "Включить устройство";
     public string FavoriteTooltip => _isEn ? "Favorite" : "Избранное";
+    public string HideAppTooltip => _isEn ? "Hide application" : "Скрыть приложение";
+    public string ShowAppTooltip => _isEn ? "Show application" : "Показать приложение";
     public string ResetScaleTooltip => _isEn ? "Reset scale to 100%" : "Сбросить масштаб на 100%";
 
     public string ScaleLabel => _isEn ? "Scale" : "Масштаб";
@@ -78,6 +81,7 @@ public sealed class Loc : INotifyPropertyChanged
     public string ExitLabel => _isEn ? "Exit" : "Выход";
 
     public string FormatDisabledHeader(int count) => $"{DisabledTitle} ({count})";
+    public string FormatHiddenAppsHeader(int count) => $"{HiddenAppsTitle} ({count})";
 
     public string FormatTrayTooltip(int volumePercent, bool isMuted, string deviceTitle)
     {

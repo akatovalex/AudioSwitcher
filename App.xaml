@@ -43,7 +43,6 @@
             <SolidColorBrush x:Key="AccentSoftBgBrush" Color="#142921"/>
             <SolidColorBrush x:Key="AccentSoftBorderBrush" Color="#1E4637"/>
             <SolidColorBrush x:Key="AccentTextBrush" Color="#34D399"/>
-            
             <SolidColorBrush x:Key="MeterBarBrush" Color="#6610B981"/>
 
             <SolidColorBrush x:Key="CommsAccentBrush" Color="#38BDF8"/>
@@ -310,7 +309,7 @@
                 </Setter>
             </Style>
 
-            <!-- Кнопка избранного (векторная звезда) -->
+            <!-- Кнопка избранного (векторная звезда — для устройств и приложений) -->
             <Style x:Key="StarBtnStyle" TargetType="Button">
                 <Setter Property="Width" Value="22"/>
                 <Setter Property="Height" Value="22"/>
@@ -340,6 +339,74 @@
                                     <Setter TargetName="StarPath" Property="Stroke" Value="{DynamicResource StarAccentBrush}"/>
                                     <Setter TargetName="StarPath" Property="Fill" Value="{DynamicResource StarAccentBrush}"/>
                                 </DataTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Кнопка «Скрыть приложение» (перечёркнутый глаз) -->
+            <Style x:Key="HideAppBtnStyle" TargetType="Button">
+                <Setter Property="Width" Value="20"/>
+                <Setter Property="Height" Value="20"/>
+                <Setter Property="Tag" Value="ActionBtn"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="5">
+                                <Viewbox Width="11.5" Height="11.5">
+                                    <Path x:Name="EyePath"
+                                          Data="M 3,3 L 21,21 M 10.6,5.2 A 9.6,9.6 0 0 1 12,5 C 15.8,5 19.2,7.2 22,12 C 20.9,13.9 19.5,15.5 17.9,16.7 M 6.4,7.3 C 4.6,8.6 3.1,10.2 2,12 C 4.8,16.8 8.2,19 12,19 C 13.5,19 15,18.6 16.3,17.9"
+                                          Stroke="{DynamicResource TextSubtleBrush}"
+                                          StrokeThickness="2"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent"/>
+                                </Viewbox>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DangerSoftBgBrush}"/>
+                                    <Setter TargetName="EyePath" Property="Stroke" Value="{DynamicResource DangerAccentBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Кнопка «Показать скрытое приложение» (глаз) -->
+            <Style x:Key="ShowAppBtnStyle" TargetType="Button">
+                <Setter Property="Width" Value="20"/>
+                <Setter Property="Height" Value="20"/>
+                <Setter Property="Tag" Value="ActionBtn"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="5">
+                                <Viewbox Width="11.5" Height="11.5">
+                                    <Path x:Name="EyePath"
+                                          Data="M 2,12 C 5,6.5 8.5,4.5 12,4.5 C 15.5,4.5 19,6.5 22,12 C 19,17.5 15.5,19.5 12,19.5 C 8.5,19.5 5,17.5 2,12 Z M 15,12 A 3,3 0 1 0 9,12 A 3,3 0 1 0 15,12"
+                                          Stroke="{DynamicResource TextMutedBrush}"
+                                          StrokeThickness="2"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent"/>
+                                </Viewbox>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBgBrush}"/>
+                                    <Setter TargetName="EyePath" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -479,8 +546,8 @@
                 <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="FontSize" Value="10.5"/>
-                <Setter Property="Padding" Value="5,2"/>
-                <Setter Property="MaxWidth" Value="115"/>
+                <Setter Property="Padding" Value="4,2"/>
+                <Setter Property="MaxWidth" Value="96"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -583,7 +650,7 @@
                 </Setter>
             </Style>
 
-            <!-- Свёрнутый блок для отключённых устройств -->
+            <!-- Свёрнутый блок (отключённые устройства / скрытые приложения) -->
             <Style x:Key="MinimalExpanderStyle" TargetType="Expander">
                 <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
                 <Setter Property="Template">
@@ -646,7 +713,7 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource PopupBorderBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="Padding" Value="4"/>
-                <Setter Property="HasDropShadow" Value="True"/>
+                <Setter Property="HasDropShadow" Value="False"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ContextMenu">

@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace AudioSwitch;
 
@@ -15,6 +17,9 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Отключаем D3D9/GPU-буферы WPF ради минимального потребления ОЗУ на Windows 10/11
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+
         base.OnStartup(e);
 
         bool isElevatedRestart = e.Args.Contains("--elevated-op", StringComparer.Ordinal);
@@ -24,7 +29,6 @@ public partial class App : Application
         bool acquired;
         try
         {
-            // При перезапуске с UAC даём предыдущему экземпляру до 3 секунд на корректный выход
             acquired = _instanceMutex.WaitOne(isElevatedRestart ? TimeSpan.FromSeconds(3) : TimeSpan.Zero, false);
         }
         catch (AbandonedMutexException)
@@ -66,6 +70,8 @@ public partial class App : Application
 
         if (!startInTray)
             _mainWindow.ShowMainWindow();
+        else
+            _mainWindow.ScheduleIdleMemoryTrim();
     }
 
     private void ListenForActivation()

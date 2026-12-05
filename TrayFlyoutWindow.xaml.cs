@@ -19,11 +19,13 @@ public enum TrayFlyoutMode
 public partial class TrayFlyoutWindow : Window
 {
     private const double BaseInnerWidth = 350.0;
-    private const double OuterShadowMargin = 20.0;
+    private const double OuterBorderMargin = 8.0;
     private const string DeviceDragFormat = "AudioSwitch.TrayDeviceId";
+    private const string AppDragFormat = "AudioSwitch.TrayAppKey";
 
     private readonly MainWindow _controller;
     private readonly ObservableCollection<AppSessionVm> _apps = new();
+    private readonly ObservableCollection<AppSessionVm> _hiddenApps = new();
     private readonly Dictionary<uint, float> _peakBuffer = new(16);
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _meterTimer;
@@ -42,9 +44,10 @@ public partial class TrayFlyoutWindow : Window
     private string? _micDeviceId;
     private double _micPeak;
     private bool _isContextMenuOpen;
-    private bool _isDraggingDevice;
+    private bool _isDraggingItem;
     private Point _dragStartPoint;
     private AudioDeviceInfo? _dragDevice;
+    private AppSessionVm? _dragApp;
 
     public DateTime LastDeactivatedAt { get; private set; } = DateTime.MinValue;
     public TrayFlyoutMode LastMode => _mode;
@@ -54,15 +57,16 @@ public partial class TrayFlyoutWindow : Window
         _controller = controller;
         InitializeComponent();
         TrayAppsList.ItemsSource = _apps;
+        TrayHiddenAppsList.ItemsSource = _hiddenApps;
 
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
+        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _refreshTimer.Tick += (_, _) =>
         {
             if (IsVisible && _mode == TrayFlyoutMode.Mixer && Mouse.LeftButton != MouseButtonState.Pressed && !_isContextMenuOpen)
                 RefreshContent(reposition: false);
         };
 
-        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
+        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         _meterTimer.Tick += (_, _) => UpdateMeters();
     }
 
@@ -79,6 +83,8 @@ public partial class TrayFlyoutWindow : Window
         AudioModeGrid.Visibility = mode == TrayFlyoutMode.Audio ? Visibility.Visible : Visibility.Collapsed;
         if (mode == TrayFlyoutMode.Audio)
             TrayDisabledExpander.IsExpanded = false;
+        else
+            TrayHiddenAppsExpander.IsExpanded = false;
 
         RefreshContent(reposition: true);
 
@@ -107,19 +113,25 @@ public partial class TrayFlyoutWindow : Window
         _refreshTimer.Stop();
         _meterTimer.Stop();
         _dragDevice = null;
+        _dragApp = null;
         _micPeak = 0;
         _masterPeak = 0;
         TrayMicMeterTransform.ScaleX = 0;
         TrayMasterMeterTransform.ScaleX = 0;
 
-        if (IsVisible)
+        bool wasVisible = IsVisible;
+        if (wasVisible)
             Hide();
 
         _apps.Clear();
+        _hiddenApps.Clear();
         _peakBuffer.Clear();
         TrayActiveDevicesList.ItemsSource = null;
         TrayOfflineFavoritesList.ItemsSource = null;
         TrayOtherDisabledList.ItemsSource = null;
+
+        if (wasVisible)
+            _controller.OnTrayFlyoutHidden();
     }
 
     public void RefreshIfVisible(double scale)
@@ -132,6 +144,8 @@ public partial class TrayFlyoutWindow : Window
 
         for (int i = 0; i < _apps.Count; i++)
             _apps[i].NotifyThemeOrLanguageChanged();
+        for (int i = 0; i < _hiddenApps.Count; i++)
+            _hiddenApps[i].NotifyThemeOrLanguageChanged();
 
         RefreshContent(reposition: true);
     }
@@ -179,8 +193,9 @@ public partial class TrayFlyoutWindow : Window
             ? ThemeManager.GetBrush("AccentSoftBorderBrush")
             : ThemeManager.GetBrush("CardBorderBrush");
 
-        // 3. Живые уровни приложений
-        if (_apps.Count > 0)
+        // 3. Живые уровни приложений (кэшированные метры без пересоздания COM)
+        bool updateHidden = TrayHiddenAppsExpander.IsExpanded && _hiddenApps.Count > 0;
+        if (_apps.Count > 0 || updateHidden)
         {
             audio.GetSessionPeakLevels(_peakBuffer);
             for (int i = 0; i < _apps.Count; i++)
@@ -188,6 +203,16 @@ public partial class TrayFlyoutWindow : Window
                 var app = _apps[i];
                 float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
                 app.UpdatePeakLevel(peak);
+            }
+
+            if (updateHidden)
+            {
+                for (int i = 0; i < _hiddenApps.Count; i++)
+                {
+                    var app = _hiddenApps[i];
+                    float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+                    app.UpdatePeakLevel(peak);
+                }
             }
         }
     }
@@ -232,47 +257,65 @@ public partial class TrayFlyoutWindow : Window
             ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
             UpdateMasterLoudnessVisual(master.HasDevice, master.IsLoudnessEqEnabled);
 
-            // 3. Приложения
-            var activeOutputs = audio.GetActiveRenderDevices(_controller.Settings.RenderOrder);
-            var snapshots = audio.GetAppSessions(activeOutputs);
+            // 3. Приложения (видимые + скрытые)
+            var settings = _controller.Settings;
+            var activeOutputs = audio.GetActiveRenderDevices(settings.RenderOrder);
+            var groups = audio.GetAppSessionGroups(
+                activeOutputs,
+                settings.FavoriteApps,
+                settings.HiddenApps,
+                settings.AppOrder,
+                cacheMeters: true);
 
-            var aliveKeys = new HashSet<uint>(snapshots.Count);
-            for (int i = 0; i < snapshots.Count; i++)
-                aliveKeys.Add(snapshots[i].ProcessId);
+            SyncAppCollection(_apps, groups.Visible);
+            SyncAppCollection(_hiddenApps, groups.Hidden);
 
-            for (int i = _apps.Count - 1; i >= 0; i--)
-            {
-                if (!aliveKeys.Contains(_apps[i].ProcessId))
-                    _apps.RemoveAt(i);
-            }
-
-            for (int i = 0; i < snapshots.Count; i++)
-            {
-                var snap = snapshots[i];
-                var existing = _apps.FirstOrDefault(v => v.ProcessId == snap.ProcessId);
-
-                if (existing != null)
-                {
-                    existing.UpdateFromSystem(snap);
-                    int oldIdx = _apps.IndexOf(existing);
-                    if (oldIdx != i && i < _apps.Count)
-                        _apps.Move(oldIdx, i);
-                }
-                else
-                {
-                    var vm = new AppSessionVm(snap, OnAppVolumeChangedByUser);
-                    if (i < _apps.Count)
-                        _apps.Insert(i, vm);
-                    else
-                        _apps.Add(vm);
-                }
-            }
-
-            TrayNoAppsText.Visibility = _apps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            TrayNoAppsText.Visibility = (_apps.Count == 0 && _hiddenApps.Count == 0)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            TrayHiddenAppsExpander.Visibility = _hiddenApps.Count > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            TrayHiddenAppsHeaderText.Text = Loc.Instance.FormatHiddenAppsHeader(_hiddenApps.Count);
         }
         finally
         {
             _isUpdatingUi = false;
+        }
+    }
+
+    private void SyncAppCollection(ObservableCollection<AppSessionVm> target, List<AppSessionSnapshot> snapshots)
+    {
+        var aliveKeys = new HashSet<uint>(snapshots.Count);
+        for (int i = 0; i < snapshots.Count; i++)
+            aliveKeys.Add(snapshots[i].ProcessId);
+
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            if (!aliveKeys.Contains(target[i].ProcessId))
+                target.RemoveAt(i);
+        }
+
+        for (int i = 0; i < snapshots.Count; i++)
+        {
+            var snap = snapshots[i];
+            var existing = target.FirstOrDefault(v => v.ProcessId == snap.ProcessId);
+
+            if (existing != null)
+            {
+                existing.UpdateFromSystem(snap);
+                int oldIdx = target.IndexOf(existing);
+                if (oldIdx != i && i < target.Count)
+                    target.Move(oldIdx, i);
+            }
+            else
+            {
+                var vm = new AppSessionVm(snap, OnAppVolumeChangedByUser);
+                if (i < target.Count)
+                    target.Insert(i, vm);
+                else
+                    target.Add(vm);
+            }
         }
     }
 
@@ -356,15 +399,19 @@ public partial class TrayFlyoutWindow : Window
                 (monInfo.rcWork.Bottom - monInfo.rcWork.Top) / dpiScale)
             : SystemParameters.WorkArea;
 
-        double targetW = Math.Min(Math.Round(BaseInnerWidth * _uiScale + OuterShadowMargin), Math.Max(300, workDip.Width - 16));
+        double targetW = Math.Min(Math.Round(BaseInnerWidth * _uiScale + OuterBorderMargin), Math.Max(300, workDip.Width - 16));
         double maxH = Math.Max(260, workDip.Height - 16);
 
         double baseInnerH;
         if (_mode == TrayFlyoutMode.Mixer)
         {
-            int appCount = Math.Max(1, _apps.Count);
+            int visibleApps = _apps.Count;
+            int hiddenExpanded = TrayHiddenAppsExpander.IsExpanded ? _hiddenApps.Count : 0;
             double micBlockH = TrayMicSection.Visibility == Visibility.Visible ? 84 : 0;
-            baseInnerH = 168 + micBlockH + appCount * 62;
+            double hiddenHeaderH = TrayHiddenAppsExpander.Visibility == Visibility.Visible ? 34 : 0;
+            double appsH = visibleApps > 0 ? visibleApps * 62 : (hiddenHeaderH > 0 ? 4 : 46);
+
+            baseInnerH = 166 + micBlockH + appsH + hiddenHeaderH + hiddenExpanded * 60;
         }
         else
         {
@@ -378,8 +425,8 @@ public partial class TrayFlyoutWindow : Window
                          + (TrayDisabledExpander.Visibility == Visibility.Visible ? 36 + disabledCount * 50 : 0);
         }
 
-        double minH = Math.Min(maxH, Math.Round(210 * _uiScale + OuterShadowMargin));
-        double targetH = Math.Clamp(Math.Round(baseInnerH * _uiScale + OuterShadowMargin), minH, maxH);
+        double minH = Math.Min(maxH, Math.Round(210 * _uiScale + OuterBorderMargin));
+        double targetH = Math.Clamp(Math.Round(baseInnerH * _uiScale + OuterBorderMargin), minH, maxH);
 
         Width = targetW;
         Height = targetH;
@@ -417,7 +464,7 @@ public partial class TrayFlyoutWindow : Window
 
     private void Window_Deactivated(object? sender, EventArgs e)
     {
-        if (_isContextMenuOpen || _isDraggingDevice)
+        if (_isContextMenuOpen || _isDraggingItem)
             return;
 
         LastDeactivatedAt = DateTime.UtcNow;
@@ -439,6 +486,12 @@ public partial class TrayFlyoutWindow : Window
             PositionNearTray(_lastAnchorRect);
     }
 
+    private void TrayHiddenAppsExpander_Changed(object sender, RoutedEventArgs e)
+    {
+        if (IsVisible && _mode == TrayFlyoutMode.Mixer)
+            PositionNearTray(_lastAnchorRect);
+    }
+
     private void OpenMainWindow_Click(object sender, RoutedEventArgs e)
     {
         HideFlyout();
@@ -453,7 +506,7 @@ public partial class TrayFlyoutWindow : Window
 
     #endregion
 
-    #region Mixer, Microphone & Master Loudness Actions
+    #region Mixer, Microphone, Master Loudness & App Actions
 
     private void MicSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -531,6 +584,87 @@ public partial class TrayFlyoutWindow : Window
         audio.SetAppMute(vm.ProcessId, vm.IsSystemSounds, !vm.IsMuted);
         RefreshContent(reposition: false);
         _controller.NotifyExternalAudioChange();
+    }
+
+    private void AppFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AppSessionVm vm })
+        {
+            _controller.HandleToggleFavoriteApp(vm.AppKey);
+            RefreshContent(reposition: false);
+        }
+    }
+
+    private void HideApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AppSessionVm vm })
+        {
+            _controller.HandleSetAppHidden(vm.AppKey, true);
+            RefreshContent(reposition: true);
+        }
+    }
+
+    private void ShowApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AppSessionVm vm })
+        {
+            _controller.HandleSetAppHidden(vm.AppKey, false);
+            RefreshContent(reposition: true);
+        }
+    }
+
+    private void AppDragHandle_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AppSessionVm vm })
+        {
+            _dragStartPoint = e.GetPosition(this);
+            _dragApp = vm;
+            e.Handled = true;
+        }
+    }
+
+    private void AppDragHandle_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _dragApp == null || _isDraggingItem)
+            return;
+
+        Point pos = e.GetPosition(this);
+        if (Math.Abs(pos.X - _dragStartPoint.X) < 5 && Math.Abs(pos.Y - _dragStartPoint.Y) < 5)
+            return;
+
+        string dragKey = _dragApp.AppKey;
+        _dragApp = null;
+        _isDraggingItem = true;
+        try
+        {
+            var data = new DataObject(AppDragFormat, dragKey);
+            DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            _isDraggingItem = false;
+        }
+    }
+
+    private void AppCard_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(AppDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void AppCard_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(AppDragFormat)) return;
+        if (e.Data.GetData(AppDragFormat) is not string draggedKey) return;
+        if (sender is not FrameworkElement { DataContext: AppSessionVm target }) return;
+
+        if (!string.Equals(draggedKey, target.AppKey, StringComparison.OrdinalIgnoreCase))
+        {
+            _controller.HandleReorderApp(draggedKey, target.AppKey);
+            RefreshContent(reposition: false);
+        }
+
+        e.Handled = true;
     }
 
     private void AppRoute_Click(object sender, RoutedEventArgs e)
@@ -675,7 +809,7 @@ public partial class TrayFlyoutWindow : Window
 
     private void DragHandle_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _dragDevice == null || _isDraggingDevice)
+        if (e.LeftButton != MouseButtonState.Pressed || _dragDevice == null || _isDraggingItem)
             return;
 
         Point pos = e.GetPosition(this);
@@ -684,7 +818,7 @@ public partial class TrayFlyoutWindow : Window
 
         string dragId = _dragDevice.Id;
         _dragDevice = null;
-        _isDraggingDevice = true;
+        _isDraggingItem = true;
         try
         {
             var data = new DataObject(DeviceDragFormat, dragId);
@@ -692,7 +826,7 @@ public partial class TrayFlyoutWindow : Window
         }
         finally
         {
-            _isDraggingDevice = false;
+            _isDraggingItem = false;
         }
     }
 

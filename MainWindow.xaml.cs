@@ -16,19 +16,22 @@ namespace AudioSwitch;
 public partial class MainWindow : Window
 {
     private const double BaseInnerWidth = 350.0;
-    private const double OuterShadowMargin = 20.0;
-    private const double SettingsPopupBaseWidth = 256.0;
+    private const double OuterBorderMargin = 8.0;
+    private const double SettingsPopupBaseWidth = 252.0;
     private const double MinUiScale = 0.8;
     private const double MaxUiScale = 1.8;
     private const string DeviceDragFormat = "AudioSwitch.MainDeviceId";
+    private const string AppDragFormat = "AudioSwitch.MainAppKey";
 
     private readonly AppSettings _settings;
     private readonly ObservableCollection<AppSessionVm> _appSessions = new();
+    private readonly ObservableCollection<AppSessionVm> _hiddenAppSessions = new();
     private readonly Dictionary<uint, float> _peakBuffer = new(16);
     private readonly DispatcherTimer _mixerTimer;
     private readonly DispatcherTimer _meterTimer;
     private readonly DispatcherTimer _audioChangeDebounceTimer;
     private readonly DispatcherTimer _themeRefreshDebounceTimer;
+    private readonly DispatcherTimer _idleTrimTimer;
 
     private AudioManager? _audioManager;
     private TrayIconHost? _trayIconHost;
@@ -50,9 +53,10 @@ public partial class MainWindow : Window
     private bool _isExplicitExit;
     private bool _runtimeInitialized;
     private bool _pendingPopupScaleUpdate;
-    private bool _isDraggingDevice;
+    private bool _isDraggingItem;
     private Point _dragStartPoint;
     private AudioDeviceInfo? _dragDevice;
+    private AppSessionVm? _dragApp;
     private double _uiScale = 1.0;
     private double _popupScale = 1.0;
     private DateTime _settingsPopupClosedAt = DateTime.MinValue;
@@ -69,6 +73,7 @@ public partial class MainWindow : Window
         Topmost = _settings.AlwaysOnTop;
 
         AppsList.ItemsSource = _appSessions;
+        MainHiddenAppsList.ItemsSource = _hiddenAppSessions;
         ApplyTabSelection(_settings.LastTab);
         SyncSettingsControls();
 
@@ -80,14 +85,14 @@ public partial class MainWindow : Window
         SettingsPopupScaleTransform.ScaleY = _popupScale;
         _isUpdatingUi = false;
 
-        _mixerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
+        _mixerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _mixerTimer.Tick += (_, _) =>
         {
             if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized && Mouse.LeftButton != MouseButtonState.Pressed)
                 RefreshMixer();
         };
 
-        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
+        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         _meterTimer.Tick += (_, _) => UpdateMeters();
 
         _audioChangeDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
@@ -102,10 +107,18 @@ public partial class MainWindow : Window
         {
             _themeRefreshDebounceTimer.Stop();
             ThemeManager.RefreshIfSystemDriven();
+            UpdateTrayVisuals();
+        };
+
+        _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+        _idleTrimTimer.Tick += (_, _) =>
+        {
+            _idleTrimTimer.Stop();
+            PerformIdleMemoryTrim();
         };
     }
 
-    #region Runtime Initialization, Tray & Single-Instance Activation
+    #region Runtime Initialization, Tray, Memory Trimming & Single-Instance Activation
 
     public void InitializeRuntime()
     {
@@ -134,6 +147,7 @@ public partial class MainWindow : Window
 
     public void ShowMainWindow()
     {
+        _idleTrimTimer.Stop();
         _trayFlyout?.HideFlyout();
 
         if (!IsVisible)
@@ -152,6 +166,44 @@ public partial class MainWindow : Window
         UpdateMainTimers();
     }
 
+    public void ScheduleIdleMemoryTrim()
+    {
+        bool mainIdle = !IsVisible || WindowState == WindowState.Minimized;
+        bool flyoutIdle = _trayFlyout == null || !_trayFlyout.IsVisible;
+        if (!mainIdle || !flyoutIdle)
+            return;
+
+        _idleTrimTimer.Stop();
+        _idleTrimTimer.Start();
+    }
+
+    public void OnTrayFlyoutHidden()
+    {
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            _audioManager?.ReleaseMeterCache();
+            ScheduleIdleMemoryTrim();
+        }
+    }
+
+    private void PerformIdleMemoryTrim()
+    {
+        if (_isExplicitExit) return;
+        if (IsVisible && WindowState != WindowState.Minimized) return;
+        if (_trayFlyout?.IsVisible == true) return;
+
+        _audioManager?.ClearTransientCaches();
+
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
+        }
+        catch { }
+    }
+
     public void HandleExitApplication()
     {
         if (_isExplicitExit) return;
@@ -161,6 +213,7 @@ public partial class MainWindow : Window
         _meterTimer.Stop();
         _audioChangeDebounceTimer.Stop();
         _themeRefreshDebounceTimer.Stop();
+        _idleTrimTimer.Stop();
 
         SaveWindowPosition();
         SettingsStore.Save(_settings);
@@ -219,6 +272,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _idleTrimTimer.Stop();
         TrayIconHost.RECT? rect = _trayIconHost.TryGetIconScreenRect(out var r) ? r : null;
         _trayFlyout.OpenFlyout(mode, _uiScale, rect);
     }
@@ -312,7 +366,16 @@ public partial class MainWindow : Window
     {
         UpdateMainTimers();
         if (IsVisible && WindowState != WindowState.Minimized)
+        {
+            _idleTrimTimer.Stop();
             RefreshCurrentView();
+        }
+        else if (WindowState == WindowState.Minimized)
+        {
+            if (_trayFlyout?.IsVisible != true)
+                _audioManager?.ReleaseMeterCache();
+            ScheduleIdleMemoryTrim();
+        }
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
@@ -340,6 +403,7 @@ public partial class MainWindow : Window
         _mixerTimer.Stop();
         _meterTimer.Stop();
         _dragDevice = null;
+        _dragApp = null;
         _masterPeak = 0;
         _micPeak = 0;
         MasterMeterTransform.ScaleX = 0;
@@ -348,11 +412,16 @@ public partial class MainWindow : Window
         Hide();
 
         _appSessions.Clear();
+        _hiddenAppSessions.Clear();
         _peakBuffer.Clear();
         ActiveDevicesList.ItemsSource = null;
         OfflineFavoritesList.ItemsSource = null;
         OtherDisabledList.ItemsSource = null;
-        _audioManager?.ClearProcessCaches();
+
+        if (_trayFlyout?.IsVisible != true)
+            _audioManager?.ReleaseMeterCache();
+
+        ScheduleIdleMemoryTrim();
     }
 
     private void UpdateMainTimers()
@@ -398,8 +467,9 @@ public partial class MainWindow : Window
                 : ThemeManager.GetBrush("CardBorderBrush");
         }
 
-        // 3. Живые уровни приложений
-        if (_appSessions.Count > 0)
+        // 3. Живые уровни приложений (кэшированные метры)
+        bool updateHidden = MainHiddenAppsExpander.IsExpanded && _hiddenAppSessions.Count > 0;
+        if (_appSessions.Count > 0 || updateHidden)
         {
             _audioManager.GetSessionPeakLevels(_peakBuffer);
             for (int i = 0; i < _appSessions.Count; i++)
@@ -407,6 +477,16 @@ public partial class MainWindow : Window
                 var app = _appSessions[i];
                 float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
                 app.UpdatePeakLevel(peak);
+            }
+
+            if (updateHidden)
+            {
+                for (int i = 0; i < _hiddenAppSessions.Count; i++)
+                {
+                    var app = _hiddenAppSessions[i];
+                    float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+                    app.UpdatePeakLevel(peak);
+                }
             }
         }
     }
@@ -442,8 +522,8 @@ public partial class MainWindow : Window
         RootScaleTransform.ScaleY = scale;
         ScaleResetBtn.Content = $"{(int)Math.Round(scale * 100)}%";
 
-        double targetWidth = Math.Round(BaseInnerWidth * scale + OuterShadowMargin);
-        double targetMinHeight = Math.Round(360 * scale + OuterShadowMargin);
+        double targetWidth = Math.Round(BaseInnerWidth * scale + OuterBorderMargin);
+        double targetMinHeight = Math.Round(360 * scale + OuterBorderMargin);
 
         if (clampToMonitor && IsLoaded)
         {
@@ -502,7 +582,7 @@ public partial class MainWindow : Window
 
         var work = GetCurrentMonitorWorkAreaDip();
         double maxH = Math.Max(MinHeight, work.Height - 12);
-        double minTargetH = Math.Min(maxH, Math.Round(420 * _uiScale + OuterShadowMargin));
+        double minTargetH = Math.Min(maxH, Math.Round(420 * _uiScale + OuterBorderMargin));
         double targetH = Math.Clamp(desiredWindowHeight, minTargetH, maxH);
 
         if (Math.Abs(Height - targetH) > 6)
@@ -593,6 +673,8 @@ public partial class MainWindow : Window
     {
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
+        for (int i = 0; i < _hiddenAppSessions.Count; i++)
+            _hiddenAppSessions[i].NotifyThemeOrLanguageChanged();
 
         UpdateTrayVisuals();
 
@@ -606,6 +688,8 @@ public partial class MainWindow : Window
     {
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
+        for (int i = 0; i < _hiddenAppSessions.Count; i++)
+            _hiddenAppSessions[i].NotifyThemeOrLanguageChanged();
 
         UpdateTrayVisuals();
         if (IsVisible && WindowState != WindowState.Minimized)
@@ -654,6 +738,12 @@ public partial class MainWindow : Window
             StretchForDevices();
     }
 
+    private void MainHiddenAppsExpander_Changed(object sender, RoutedEventArgs e)
+    {
+        if (IsLoaded && TabMixer.IsChecked == true)
+            StretchForMixer();
+    }
+
     private void RefreshCurrentView()
     {
         if (_audioManager == null) return;
@@ -695,14 +785,18 @@ public partial class MainWindow : Window
                                  + (favCount > 0 ? 32 + favCount * 50 : 0)
                                  + (DisabledExpander.Visibility == Visibility.Visible ? 38 + disabledCount * 50 : 0);
 
-        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterShadowMargin));
+        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterBorderMargin));
     }
 
     private void StretchForMixer()
     {
         double micBlockH = MainMicSection.Visibility == Visibility.Visible ? 84 : 0;
-        double baseInnerHeight = 175 + micBlockH + Math.Max(1, _appSessions.Count) * 63;
-        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterShadowMargin));
+        double hiddenHeaderH = MainHiddenAppsExpander.Visibility == Visibility.Visible ? 34 : 0;
+        int hiddenExpanded = MainHiddenAppsExpander.IsExpanded ? _hiddenAppSessions.Count : 0;
+        double appsH = _appSessions.Count > 0 ? _appSessions.Count * 63 : (hiddenHeaderH > 0 ? 4 : 46);
+
+        double baseInnerHeight = 175 + micBlockH + appsH + hiddenHeaderH + hiddenExpanded * 60;
+        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterBorderMargin));
     }
 
     private void RefreshMixer()
@@ -737,48 +831,66 @@ public partial class MainWindow : Window
                 ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
             }
 
-            // 3. Приложения
+            // 3. Приложения (видимые + скрытые)
             var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
-            var snapshots = _audioManager.GetAppSessions(activeOutputs);
+            var groups = _audioManager.GetAppSessionGroups(
+                activeOutputs,
+                _settings.FavoriteApps,
+                _settings.HiddenApps,
+                _settings.AppOrder,
+                cacheMeters: true);
 
-            var aliveKeys = new HashSet<uint>(snapshots.Count);
-            for (int i = 0; i < snapshots.Count; i++)
-                aliveKeys.Add(snapshots[i].ProcessId);
+            SyncAppCollection(_appSessions, groups.Visible);
+            SyncAppCollection(_hiddenAppSessions, groups.Hidden);
 
-            for (int i = _appSessions.Count - 1; i >= 0; i--)
-            {
-                if (!aliveKeys.Contains(_appSessions[i].ProcessId))
-                    _appSessions.RemoveAt(i);
-            }
+            NoAppsText.Visibility = (_appSessions.Count == 0 && _hiddenAppSessions.Count == 0)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            MainHiddenAppsExpander.Visibility = _hiddenAppSessions.Count > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            MainHiddenAppsHeaderText.Text = Loc.Instance.FormatHiddenAppsHeader(_hiddenAppSessions.Count);
 
-            for (int i = 0; i < snapshots.Count; i++)
-            {
-                var snap = snapshots[i];
-                var existing = _appSessions.FirstOrDefault(v => v.ProcessId == snap.ProcessId);
-
-                if (existing != null)
-                {
-                    existing.UpdateFromSystem(snap);
-                    int oldIdx = _appSessions.IndexOf(existing);
-                    if (oldIdx != i && i < _appSessions.Count)
-                        _appSessions.Move(oldIdx, i);
-                }
-                else
-                {
-                    var vm = new AppSessionVm(snap, OnAppVolumeChangedByUser);
-                    if (i < _appSessions.Count)
-                        _appSessions.Insert(i, vm);
-                    else
-                        _appSessions.Add(vm);
-                }
-            }
-
-            NoAppsText.Visibility = _appSessions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             StretchForMixer();
         }
         finally
         {
             _isUpdatingUi = false;
+        }
+    }
+
+    private void SyncAppCollection(ObservableCollection<AppSessionVm> target, List<AppSessionSnapshot> snapshots)
+    {
+        var aliveKeys = new HashSet<uint>(snapshots.Count);
+        for (int i = 0; i < snapshots.Count; i++)
+            aliveKeys.Add(snapshots[i].ProcessId);
+
+        for (int i = target.Count - 1; i >= 0; i--)
+        {
+            if (!aliveKeys.Contains(target[i].ProcessId))
+                target.RemoveAt(i);
+        }
+
+        for (int i = 0; i < snapshots.Count; i++)
+        {
+            var snap = snapshots[i];
+            var existing = target.FirstOrDefault(v => v.ProcessId == snap.ProcessId);
+
+            if (existing != null)
+            {
+                existing.UpdateFromSystem(snap);
+                int oldIdx = target.IndexOf(existing);
+                if (oldIdx != i && i < target.Count)
+                    target.Move(oldIdx, i);
+            }
+            else
+            {
+                var vm = new AppSessionVm(snap, OnAppVolumeChangedByUser);
+                if (i < target.Count)
+                    target.Insert(i, vm);
+                else
+                    target.Add(vm);
+            }
         }
     }
 
@@ -950,7 +1062,7 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region Shared Device Actions (MainWindow + TrayFlyoutWindow) & Dedicated Handle Drag-Reorder
+    #region Shared Device & App Actions (MainWindow + TrayFlyoutWindow) + Drag-Reorder
 
     public void HandleSelectDefaultDevice(string deviceId)
     {
@@ -1051,6 +1163,78 @@ public partial class MainWindow : Window
         if (IsVisible && WindowState != WindowState.Minimized) RefreshCurrentView();
     }
 
+    public void HandleToggleFavoriteApp(string appKey)
+    {
+        if (string.IsNullOrWhiteSpace(appKey)) return;
+        string normalized = appKey.Trim().ToLowerInvariant();
+
+        int idx = _settings.FavoriteApps.FindIndex(k => string.Equals(k, normalized, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+            _settings.FavoriteApps.RemoveAt(idx);
+        else
+            _settings.FavoriteApps.Add(normalized);
+
+        SettingsStore.Save(_settings);
+        if (IsVisible && WindowState != WindowState.Minimized && TabMixer.IsChecked == true)
+            RefreshMixer();
+    }
+
+    public void HandleSetAppHidden(string appKey, bool hidden)
+    {
+        if (string.IsNullOrWhiteSpace(appKey)) return;
+        string normalized = appKey.Trim().ToLowerInvariant();
+
+        int idx = _settings.HiddenApps.FindIndex(k => string.Equals(k, normalized, StringComparison.OrdinalIgnoreCase));
+        if (hidden)
+        {
+            if (idx < 0) _settings.HiddenApps.Add(normalized);
+        }
+        else if (idx >= 0)
+        {
+            _settings.HiddenApps.RemoveAt(idx);
+        }
+
+        SettingsStore.Save(_settings);
+        if (IsVisible && WindowState != WindowState.Minimized && TabMixer.IsChecked == true)
+            RefreshMixer();
+    }
+
+    public void HandleReorderApp(string draggedKey, string targetKey)
+    {
+        if (_audioManager == null || string.IsNullOrWhiteSpace(draggedKey) || string.IsNullOrWhiteSpace(targetKey))
+            return;
+
+        var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
+        var visible = _audioManager.GetAppSessionGroups(
+            activeOutputs,
+            _settings.FavoriteApps,
+            _settings.HiddenApps,
+            _settings.AppOrder,
+            cacheMeters: false).Visible;
+
+        var keys = visible.Select(a => a.AppKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        int fromIdx = keys.FindIndex(k => string.Equals(k, draggedKey, StringComparison.OrdinalIgnoreCase));
+        int toIdx = keys.FindIndex(k => string.Equals(k, targetKey, StringComparison.OrdinalIgnoreCase));
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx)
+            return;
+
+        string moving = keys[fromIdx];
+        keys.RemoveAt(fromIdx);
+        keys.Insert(toIdx, moving);
+
+        var merged = new List<string>(keys);
+        foreach (string oldKey in _settings.AppOrder)
+        {
+            if (!merged.Any(x => string.Equals(x, oldKey, StringComparison.OrdinalIgnoreCase)))
+                merged.Add(oldKey);
+        }
+
+        _settings.AppOrder = merged;
+        SettingsStore.Save(_settings);
+        if (IsVisible && WindowState != WindowState.Minimized && TabMixer.IsChecked == true)
+            RefreshMixer();
+    }
+
     private void Device_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: AudioDeviceInfo device } && device.IsActive && !device.IsDefault)
@@ -1099,7 +1283,7 @@ public partial class MainWindow : Window
 
     private void DragHandle_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _dragDevice == null || _isDraggingDevice)
+        if (e.LeftButton != MouseButtonState.Pressed || _dragDevice == null || _isDraggingItem)
             return;
 
         Point pos = e.GetPosition(this);
@@ -1108,7 +1292,7 @@ public partial class MainWindow : Window
 
         string dragId = _dragDevice.Id;
         _dragDevice = null;
-        _isDraggingDevice = true;
+        _isDraggingItem = true;
         try
         {
             var data = new DataObject(DeviceDragFormat, dragId);
@@ -1116,7 +1300,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _isDraggingDevice = false;
+            _isDraggingItem = false;
         }
     }
 
@@ -1134,6 +1318,75 @@ public partial class MainWindow : Window
 
         if (!string.Equals(draggedId, target.Id, StringComparison.OrdinalIgnoreCase))
             HandleReorderActiveDevice(_currentDeviceFlow, draggedId, target.Id);
+
+        e.Handled = true;
+    }
+
+    private void AppFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AppSessionVm vm })
+            HandleToggleFavoriteApp(vm.AppKey);
+    }
+
+    private void HideApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AppSessionVm vm })
+            HandleSetAppHidden(vm.AppKey, true);
+    }
+
+    private void ShowApp_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AppSessionVm vm })
+            HandleSetAppHidden(vm.AppKey, false);
+    }
+
+    private void AppDragHandle_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AppSessionVm vm })
+        {
+            _dragStartPoint = e.GetPosition(this);
+            _dragApp = vm;
+            e.Handled = true;
+        }
+    }
+
+    private void AppDragHandle_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _dragApp == null || _isDraggingItem)
+            return;
+
+        Point pos = e.GetPosition(this);
+        if (Math.Abs(pos.X - _dragStartPoint.X) < 5 && Math.Abs(pos.Y - _dragStartPoint.Y) < 5)
+            return;
+
+        string dragKey = _dragApp.AppKey;
+        _dragApp = null;
+        _isDraggingItem = true;
+        try
+        {
+            var data = new DataObject(AppDragFormat, dragKey);
+            DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            _isDraggingItem = false;
+        }
+    }
+
+    private void AppCard_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(AppDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void AppCard_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(AppDragFormat)) return;
+        if (e.Data.GetData(AppDragFormat) is not string draggedKey) return;
+        if (sender is not FrameworkElement { DataContext: AppSessionVm target }) return;
+
+        if (!string.Equals(draggedKey, target.AppKey, StringComparison.OrdinalIgnoreCase))
+            HandleReorderApp(draggedKey, target.AppKey);
 
         e.Handled = true;
     }
@@ -1414,6 +1667,12 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
 
     #endregion
 }

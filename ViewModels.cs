@@ -25,8 +25,8 @@ public static class IconAssets
     public static readonly Geometry MicOffGeometry = CreateFrozenGeometry(
         "M 12,3 A 3.2,3.2 0 0 0 8.8,6.2 L 8.8,11.5 A 3.2,3.2 0 0 0 15.2,11.5 L 15.2,6.2 A 3.2,3.2 0 0 0 12,3 Z M 6,11.5 A 6,6 0 0 0 18,11.5 M 12,17.5 L 12,21 M 4,4 L 20,20");
 
-    private static readonly SolidColorBrush TrayCircleBg = CreateFrozenBrush("#111114");
-    private static readonly SolidColorBrush MuteCrossBrush = CreateFrozenBrush("#F87171");
+    private static readonly SolidColorBrush AppIconCircleBg = CreateFrozenBrush("#111114");
+    private static readonly SolidColorBrush MuteCrossBrush = CreateFrozenBrush("#EF4444");
 
     private static Geometry CreateFrozenGeometry(string pathData)
     {
@@ -65,27 +65,32 @@ public static class IconAssets
             ? sb.Color
             : Color.FromRgb(0x10, 0xB9, 0x81);
 
-    public static DrawingGroup CreateMegaphoneDrawing(int? volumePercent = null, bool isMuted = false, Color? fillColor = null)
+    public static DrawingGroup CreateMegaphoneDrawing(
+        int? volumePercent = null,
+        bool isMuted = false,
+        Color? fillColor = null,
+        Color? outlineColor = null)
     {
         var group = new DrawingGroup();
 
-        group.Children.Add(new GeometryDrawing(
-            TrayCircleBg,
-            null,
-            new EllipseGeometry(new Point(128, 128), 120, 120)));
-
-        var cone = new StreamGeometry();
-        using (var ctx = cone.Open())
-        {
-            ctx.BeginFigure(new Point(64, 104), true, true);
-            ctx.LineTo(new Point(182, 62), true, false);
-            ctx.LineTo(new Point(182, 190), true, false);
-            ctx.LineTo(new Point(64, 148), true, false);
-        }
-        cone.Freeze();
-
+        // Для иконки окна/панели задач (без уровня громкости) оставляем классический знак
         if (volumePercent is null)
         {
+            group.Children.Add(new GeometryDrawing(
+                AppIconCircleBg,
+                null,
+                new EllipseGeometry(new Point(128, 128), 120, 120)));
+
+            var smallCone = new StreamGeometry();
+            using (var ctx = smallCone.Open())
+            {
+                ctx.BeginFigure(new Point(64, 104), true, true);
+                ctx.LineTo(new Point(182, 62), true, false);
+                ctx.LineTo(new Point(182, 190), true, false);
+                ctx.LineTo(new Point(64, 148), true, false);
+            }
+            smallCone.Freeze();
+
             var roundPen20 = new Pen(Brushes.White, 20)
             {
                 StartLineCap = PenLineCap.Round,
@@ -98,7 +103,7 @@ public static class IconAssets
             };
 
             group.Children.Add(new GeometryDrawing(null, roundPen20, new LineGeometry(new Point(60, 114), new Point(60, 138))));
-            group.Children.Add(new GeometryDrawing(Brushes.White, null, cone));
+            group.Children.Add(new GeometryDrawing(Brushes.White, null, smallCone));
             group.Children.Add(new GeometryDrawing(null, roundPen18, new LineGeometry(new Point(184, 66), new Point(184, 186))));
             group.Children.Add(new GeometryDrawing(null, roundPen18, new LineGeometry(new Point(84, 144), new Point(96, 188))));
 
@@ -106,62 +111,65 @@ public static class IconAssets
             return group;
         }
 
+        // Иконка в трее: без чёрного фона, крупный мегафон (~1.5x больше) — только обводка + горизонтальная заливка
+        var largeCone = new StreamGeometry();
+        using (var ctx = largeCone.Open())
+        {
+            ctx.BeginFigure(new Point(18, 86), true, true);
+            ctx.LineTo(new Point(236, 18), true, false);
+            ctx.LineTo(new Point(236, 214), true, false);
+            ctx.LineTo(new Point(18, 152), true, false);
+        }
+        largeCone.Freeze();
+
         int clampedVol = Math.Clamp(volumePercent.Value, 0, 100);
         bool effectivelyMuted = isMuted || clampedVol <= 0;
 
-        // Горизонтальная заливка внутри корпуса мегафона цветом полоски громкости текущей темы
         if (!effectivelyMuted)
         {
-            double fillWidth = 118.0 * (clampedVol / 100.0);
+            double fillWidth = 218.0 * (clampedVol / 100.0);
             var fillBrush = new SolidColorBrush(fillColor ?? GetAccentColor());
             fillBrush.Freeze();
 
             var fillGroup = new DrawingGroup
             {
-                ClipGeometry = new RectangleGeometry(new Rect(64, 58, fillWidth, 136))
+                ClipGeometry = new RectangleGeometry(new Rect(18, 14, fillWidth, 204))
             };
-            fillGroup.Children.Add(new GeometryDrawing(fillBrush, null, cone));
+            fillGroup.Children.Add(new GeometryDrawing(fillBrush, null, largeCone));
             fillGroup.Freeze();
             group.Children.Add(fillGroup);
         }
 
-        // Обводка остаётся белой и никогда не закрашивается цветом уровня
-        var outlinePen = new Pen(Brushes.White, 18)
+        var strokeBrush = new SolidColorBrush(outlineColor ?? Colors.White);
+        strokeBrush.Freeze();
+
+        var outlinePen = new Pen(strokeBrush, 22)
         {
             StartLineCap = PenLineCap.Round,
             EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round
         };
-        var handlePen = new Pen(Brushes.White, 18)
+        var handlePen = new Pen(strokeBrush, 22)
         {
             StartLineCap = PenLineCap.Round,
             EndLineCap = PenLineCap.Round
         };
 
-        group.Children.Add(new GeometryDrawing(null, outlinePen, cone));
-        group.Children.Add(new GeometryDrawing(null, handlePen, new LineGeometry(new Point(84, 152), new Point(96, 192))));
+        // Обводка и ручка рисуются поверх заливки и никогда не закрашиваются цветом уровня
+        group.Children.Add(new GeometryDrawing(null, outlinePen, largeCone));
+        group.Children.Add(new GeometryDrawing(null, handlePen, new LineGeometry(new Point(54, 160), new Point(76, 236))));
 
-        // При 0% или Mute — чёткая пометка выключенного звука (крестик)
+        // При 0% или Mute — чёткий красный крестик в правом нижнем углу
         if (effectivelyMuted)
         {
-            var haloPen = new Pen(TrayCircleBg, 34)
-            {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round
-            };
-            var crossPen = new Pen(MuteCrossBrush, 22)
+            var crossPen = new Pen(MuteCrossBrush, 30)
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round
             };
 
-            var line1 = new LineGeometry(new Point(156, 148), new Point(214, 206));
-            var line2 = new LineGeometry(new Point(214, 148), new Point(156, 206));
-
-            group.Children.Add(new GeometryDrawing(null, haloPen, line1));
-            group.Children.Add(new GeometryDrawing(null, haloPen, line2));
-            group.Children.Add(new GeometryDrawing(null, crossPen, line1));
-            group.Children.Add(new GeometryDrawing(null, crossPen, line2));
+            group.Children.Add(new GeometryDrawing(null, crossPen, new LineGeometry(new Point(146, 146), new Point(238, 238))));
+            group.Children.Add(new GeometryDrawing(null, crossPen, new LineGeometry(new Point(238, 146), new Point(146, 238))));
         }
 
         group.Freeze();
@@ -184,12 +192,15 @@ public sealed class AppSessionVm : INotifyPropertyChanged
     private string _name = string.Empty;
     private int _volume;
     private bool _isMuted;
+    private bool _isFavorite;
+    private bool _isHidden;
     private ImageSource? _icon;
     private string? _routedDeviceId;
     private string? _routedDeviceName;
     private double _peakLevel;
 
     public uint ProcessId { get; }
+    public string AppKey { get; }
     public bool IsSystemSounds { get; }
     public bool CanRoute => !IsSystemSounds;
 
@@ -208,6 +219,18 @@ public sealed class AppSessionVm : INotifyPropertyChanged
     }
 
     public bool HasNoIcon => Icon == null;
+
+    public bool IsFavorite
+    {
+        get => _isFavorite;
+        private set { if (_isFavorite != value) { _isFavorite = value; OnPropertyChanged(); } }
+    }
+
+    public bool IsHidden
+    {
+        get => _isHidden;
+        private set { if (_isHidden != value) { _isHidden = value; OnPropertyChanged(); } }
+    }
 
     public bool IsEffectivelyMuted => IsMuted || Volume <= 0;
 
@@ -286,6 +309,10 @@ public sealed class AppSessionVm : INotifyPropertyChanged
 
     public bool HasCustomRoute => !string.IsNullOrEmpty(RoutedDeviceId);
     public string RouteTooltip => Loc.Instance.FormatRouteTooltip(RoutedDeviceName);
+    public string DragTooltip => Loc.Instance.DragReorderTooltip;
+    public string FavoriteTooltip => Loc.Instance.FavoriteTooltip;
+    public string HideTooltip => Loc.Instance.HideAppTooltip;
+    public string ShowTooltip => Loc.Instance.ShowAppTooltip;
     public Geometry MuteIconGeometry => IsEffectivelyMuted ? IconAssets.SpeakerOffGeometry : IconAssets.SpeakerOnGeometry;
     public Rect IconFillClipRect => IconAssets.CreateSpeakerFillClipRect(Volume, IsMuted);
     public string PercentText => IsEffectivelyMuted ? Loc.Instance.MutedLabel : $"{Volume}%";
@@ -296,6 +323,7 @@ public sealed class AppSessionVm : INotifyPropertyChanged
     public AppSessionVm(AppSessionSnapshot snap, Action<AppSessionVm, int> onUserVolumeChange)
     {
         ProcessId = snap.ProcessId;
+        AppKey = snap.AppKey;
         IsSystemSounds = snap.IsSystemSounds;
         _onUserVolumeChange = onUserVolumeChange;
         UpdateFromSystem(snap);
@@ -310,6 +338,8 @@ public sealed class AppSessionVm : INotifyPropertyChanged
             Icon = snap.Icon;
             Volume = snap.VolumePercent;
             IsMuted = snap.IsMuted;
+            IsFavorite = snap.IsFavorite;
+            IsHidden = snap.IsHidden;
             RoutedDeviceId = snap.RoutedDeviceId;
             RoutedDeviceName = snap.RoutedDeviceName;
             UpdatePeakLevel(snap.PeakLevel);
@@ -341,6 +371,10 @@ public sealed class AppSessionVm : INotifyPropertyChanged
     {
         OnPropertyChanged(nameof(PercentText));
         OnPropertyChanged(nameof(RouteTooltip));
+        OnPropertyChanged(nameof(DragTooltip));
+        OnPropertyChanged(nameof(FavoriteTooltip));
+        OnPropertyChanged(nameof(HideTooltip));
+        OnPropertyChanged(nameof(ShowTooltip));
         OnPropertyChanged(nameof(SliderBrush));
         OnPropertyChanged(nameof(IconFillClipRect));
     }

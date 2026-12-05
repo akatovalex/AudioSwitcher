@@ -4,6 +4,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace AudioSwitch;
 
@@ -52,7 +53,8 @@ public sealed class TrayIconHost : IDisposable
     private IntPtr _hIcon;
     private int _lastIconVolume = -1;
     private bool _lastIconMuted;
-    private Color _lastIconColor;
+    private Color _lastIconFillColor;
+    private Color _lastIconOutlineColor;
     private uint _hookThreadId;
     private IntPtr _mouseHookHandle;
     private long _lastDoubleClickTick;
@@ -83,7 +85,8 @@ public sealed class TrayIconHost : IDisposable
         _hwndSource = new HwndSource(parameters);
         _hwndSource.AddHook(WndProc);
 
-        _hIcon = CreateMegaphoneHIcon(32, null, false, null);
+        Color outline = ResolveTaskbarOutlineColor();
+        _hIcon = CreateMegaphoneHIcon(32, 0, true, IconAssets.GetAccentColor(), outline);
         AddIcon();
         RefreshCachedIconRect(force: true);
 
@@ -118,10 +121,17 @@ public sealed class TrayIconHost : IDisposable
 
         int clamped = Math.Clamp(volumePercent, 0, 100);
         bool effMuted = isMuted || clamped <= 0;
-        if (_lastIconVolume == clamped && _lastIconMuted == effMuted && _lastIconColor == accentColor)
-            return;
+        Color outlineColor = ResolveTaskbarOutlineColor();
 
-        IntPtr nextIcon = CreateMegaphoneHIcon(32, clamped, effMuted, accentColor);
+        if (_lastIconVolume == clamped
+            && _lastIconMuted == effMuted
+            && _lastIconFillColor == accentColor
+            && _lastIconOutlineColor == outlineColor)
+        {
+            return;
+        }
+
+        IntPtr nextIcon = CreateMegaphoneHIcon(32, clamped, effMuted, accentColor, outlineColor);
         if (nextIcon == IntPtr.Zero)
             return;
 
@@ -129,7 +139,8 @@ public sealed class TrayIconHost : IDisposable
         _hIcon = nextIcon;
         _lastIconVolume = clamped;
         _lastIconMuted = effMuted;
-        _lastIconColor = accentColor;
+        _lastIconFillColor = accentColor;
+        _lastIconOutlineColor = outlineColor;
 
         var data = CreateBaseNotifyData();
         data.uFlags = NIF_ICON;
@@ -167,6 +178,20 @@ public sealed class TrayIconHost : IDisposable
 
         rect = default;
         return false;
+    }
+
+    private static Color ResolveTaskbarOutlineColor()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", writable: false);
+            if (key?.GetValue("SystemUsesLightTheme") is int val && val != 0)
+                return Color.FromRgb(0x18, 0x18, 0x1B);
+        }
+        catch { }
+
+        return Colors.White;
     }
 
     private void RefreshCachedIconRect(bool force)
@@ -317,13 +342,13 @@ public sealed class TrayIconHost : IDisposable
         return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
-    private static IntPtr CreateMegaphoneHIcon(int size, int? volumePercent, bool isMuted, Color? fillColor)
+    private static IntPtr CreateMegaphoneHIcon(int size, int volumePercent, bool isMuted, Color fillColor, Color outlineColor)
     {
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
             dc.PushTransform(new ScaleTransform(size / 256.0, size / 256.0));
-            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing(volumePercent, isMuted, fillColor));
+            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing(volumePercent, isMuted, fillColor, outlineColor));
             dc.Pop();
         }
 

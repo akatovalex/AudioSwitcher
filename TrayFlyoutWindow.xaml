@@ -17,6 +17,280 @@
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
+        <!-- Карточка видимого приложения (перетаскивание за 3 полосы + вывод + скрыть + звезда) -->
+        <DataTemplate x:Key="TrayVisibleAppTemplate">
+            <Border x:Name="AppCard"
+                    Background="{DynamicResource SubCardBgBrush}"
+                    BorderBrush="{DynamicResource SubCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="9"
+                    Padding="5,6,8,6"
+                    Margin="0,0,0,5"
+                    AllowDrop="True"
+                    DragOver="AppCard_DragOver"
+                    Drop="AppCard_Drop">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Выделенная ручка перетаскивания (3 горизонтальные полосы) -->
+                    <Border Grid.Column="0"
+                            Width="18"
+                            Background="Transparent"
+                            Cursor="SizeNS"
+                            ToolTip="{Binding DragTooltip}"
+                            Margin="0,0,3,0"
+                            PreviewMouseLeftButtonDown="AppDragHandle_PreviewMouseLeftButtonDown"
+                            PreviewMouseMove="AppDragHandle_PreviewMouseMove">
+                        <Viewbox Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M 4,7 L 20,7 M 4,12 L 20,12 M 4,17 L 20,17"
+                                  Stroke="{DynamicResource TextSubtleBrush}"
+                                  StrokeThickness="2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"/>
+                        </Viewbox>
+                    </Border>
+
+                    <StackPanel Grid.Column="1">
+                        <Grid Margin="0,0,0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="30"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Grid Grid.Column="0" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource BadgeBgBrush}" CornerRadius="4"
+                                        Visibility="{Binding HasNoIcon, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding Initial}"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               FontSize="9.5"
+                                               FontWeight="SemiBold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                                <Image Source="{Binding Icon}"
+                                       Width="16" Height="16"
+                                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                            </Grid>
+
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Name}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="12"
+                                       FontWeight="Medium"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource RouteBtnStyle}"
+                                    Visibility="{Binding CanRoute, Converter={StaticResource BoolToVis}}"
+                                    Click="AppRoute_Click"
+                                    ToolTip="{Binding RouteTooltip}"
+                                    Margin="4,0,1,0"
+                                    VerticalAlignment="Center"/>
+
+                            <Button Grid.Column="3"
+                                    Style="{StaticResource HideAppBtnStyle}"
+                                    Click="HideApp_Click"
+                                    ToolTip="{Binding HideTooltip}"
+                                    Margin="1,0,1,0"
+                                    VerticalAlignment="Center"/>
+
+                            <Button Grid.Column="4"
+                                    Style="{StaticResource StarBtnStyle}"
+                                    Width="20" Height="20"
+                                    Click="AppFavorite_Click"
+                                    ToolTip="{Binding FavoriteTooltip}"
+                                    Margin="0,0,2,0"
+                                    VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Column="5"
+                                       Text="{Binding PercentText}"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="10.5"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource MuteBtnStyle}"
+                                    Click="AppMute_Click"
+                                    Margin="0,0,6,0">
+                                <Viewbox Width="13" Height="13">
+                                    <Grid Width="24" Height="24">
+                                        <Path Data="{x:Static local:IconAssets.SpeakerBodyGeometry}"
+                                              Fill="{DynamicResource AccentBrush}"
+                                              IsHitTestVisible="False">
+                                            <Path.Clip>
+                                                <RectangleGeometry Rect="{Binding IconFillClipRect}"/>
+                                            </Path.Clip>
+                                        </Path>
+                                        <Path Data="{Binding MuteIconGeometry}"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.8"
+                                              StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Fill="Transparent"/>
+                                    </Grid>
+                                </Viewbox>
+                            </Button>
+
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <Border Height="7"
+                                        CornerRadius="3.5"
+                                        VerticalAlignment="Bottom"
+                                        Margin="0,0,0,1"
+                                        IsHitTestVisible="False"
+                                        Background="{DynamicResource MeterBarBrush}"
+                                        RenderTransformOrigin="0,0.5">
+                                    <Border.RenderTransform>
+                                        <ScaleTransform ScaleX="{Binding PeakLevel}" ScaleY="1"/>
+                                    </Border.RenderTransform>
+                                </Border>
+                                <Slider Value="{Binding Volume, Mode=TwoWay}"
+                                        Foreground="{Binding SliderBrush}"
+                                        Style="{StaticResource MinimalSliderStyle}"/>
+                            </Grid>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
+                    <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- Карточка скрытого приложения (внутри свёрнутого блока «Скрытые») -->
+        <DataTemplate x:Key="TrayHiddenAppTemplate">
+            <Border x:Name="AppCard"
+                    Background="{DynamicResource OfflineCardBgBrush}"
+                    BorderBrush="{DynamicResource OfflineCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="9"
+                    Padding="9,6"
+                    Margin="0,0,0,5">
+                <StackPanel>
+                    <Grid Margin="0,0,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="30"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Grid Grid.Column="0" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" Opacity="0.75">
+                            <Border Background="{DynamicResource BadgeBgBrush}" CornerRadius="4"
+                                    Visibility="{Binding HasNoIcon, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding Initial}"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           FontSize="9"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"/>
+                            </Border>
+                            <Image Source="{Binding Icon}"
+                                   Width="15" Height="15"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
+
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding Name}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   FontSize="11.5"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+
+                        <Button Grid.Column="2"
+                                Style="{StaticResource ShowAppBtnStyle}"
+                                Click="ShowApp_Click"
+                                ToolTip="{Binding ShowTooltip}"
+                                Margin="4,0,1,0"
+                                VerticalAlignment="Center"/>
+
+                        <Button Grid.Column="3"
+                                Style="{StaticResource StarBtnStyle}"
+                                Width="20" Height="20"
+                                Click="AppFavorite_Click"
+                                ToolTip="{Binding FavoriteTooltip}"
+                                Margin="0,0,2,0"
+                                VerticalAlignment="Center"/>
+
+                        <TextBlock Grid.Column="4"
+                                   Text="{Binding PercentText}"
+                                   Foreground="{DynamicResource TextSubtleBrush}"
+                                   FontSize="10.5"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource MuteBtnStyle}"
+                                Click="AppMute_Click"
+                                Margin="0,0,6,0">
+                            <Viewbox Width="13" Height="13">
+                                <Grid Width="24" Height="24">
+                                    <Path Data="{x:Static local:IconAssets.SpeakerBodyGeometry}"
+                                          Fill="{DynamicResource AccentBrush}"
+                                          IsHitTestVisible="False">
+                                        <Path.Clip>
+                                            <RectangleGeometry Rect="{Binding IconFillClipRect}"/>
+                                        </Path.Clip>
+                                    </Path>
+                                    <Path Data="{Binding MuteIconGeometry}"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.8"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Fill="Transparent"/>
+                                </Grid>
+                            </Viewbox>
+                        </Button>
+
+                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                            <Border Height="7"
+                                    CornerRadius="3.5"
+                                    VerticalAlignment="Bottom"
+                                    Margin="0,0,0,1"
+                                    IsHitTestVisible="False"
+                                    Background="{DynamicResource MeterBarBrush}"
+                                    RenderTransformOrigin="0,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform ScaleX="{Binding PeakLevel}" ScaleY="1"/>
+                                </Border.RenderTransform>
+                            </Border>
+                            <Slider Value="{Binding Volume, Mode=TwoWay}"
+                                    Foreground="{Binding SliderBrush}"
+                                    Style="{StaticResource MinimalSliderStyle}"/>
+                        </Grid>
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
+                    <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
         <!-- Карточка активного устройства для ПКМ-меню трея -->
         <DataTemplate x:Key="TrayActiveDeviceTemplate">
             <Border x:Name="Card"
@@ -194,14 +468,12 @@
         </DataTemplate>
     </Window.Resources>
 
-    <Border Margin="10"
+    <!-- Без DropShadowEffect — экономия CPU и ОЗУ -->
+    <Border Margin="4"
             Background="{DynamicResource WindowBgBrush}"
             BorderBrush="{DynamicResource WindowBorderBrush}"
             BorderThickness="1"
             CornerRadius="13">
-        <Border.Effect>
-            <DropShadowEffect Color="#000000" BlurRadius="16" ShadowDepth="3" Opacity="0.45"/>
-        </Border.Effect>
 
         <Grid x:Name="FlyoutRootGrid">
             <Grid.LayoutTransform>
@@ -213,7 +485,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- ЛКМ: МИКРОФОН (сверху) -> ПРИЛОЖЕНИЯ -> ОБЩАЯ ГРОМКОСТЬ (+ Выравнивание) -> ОТКРЫТЬ / ВЫХОД -->
+            <!-- ЛКМ: МИКРОФОН (сверху) -> ПРИЛОЖЕНИЯ (+ скрытые) -> ОБЩАЯ ГРОМКОСТЬ (+ Выравнивание) -> ОТКРЫТЬ / ВЫХОД -->
             <Grid x:Name="MixerModeGrid" Grid.Row="0" Margin="11,10,11,6">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
@@ -222,7 +494,7 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Блок активного микрофона с живой полоской сигнала -->
+                <!-- Блок активного микрофона -->
                 <StackPanel x:Name="TrayMicSection" Grid.Row="0" Margin="0,0,0,8">
                     <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=MicrophoneHeader}"
                                Foreground="{DynamicResource TextSubtleBrush}"
@@ -290,7 +562,6 @@
                                     </Viewbox>
                                 </Button>
 
-                                <!-- Слайдер микрофона + живая фоновая полоска уровня микрофона -->
                                 <Grid Grid.Column="1" VerticalAlignment="Center">
                                     <Border Height="7"
                                             CornerRadius="3.5"
@@ -322,133 +593,40 @@
 
                 <Grid Grid.Row="2">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl x:Name="TrayAppsList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border x:Name="AppCard"
-                                            Background="{DynamicResource SubCardBgBrush}"
-                                            BorderBrush="{DynamicResource SubCardBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="9"
-                                            Padding="9,6"
-                                            Margin="0,0,0,5">
-                                        <StackPanel>
-                                            <Grid Margin="0,0,0,2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="34"/>
-                                                </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <ItemsControl x:Name="TrayAppsList"
+                                          ItemTemplate="{StaticResource TrayVisibleAppTemplate}"/>
 
-                                                <Grid Grid.Column="0" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
-                                                    <Border Background="{DynamicResource BadgeBgBrush}" CornerRadius="4"
-                                                            Visibility="{Binding HasNoIcon, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="{Binding Initial}"
-                                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                                   FontSize="9.5"
-                                                                   FontWeight="SemiBold"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center"/>
-                                                    </Border>
-                                                    <Image Source="{Binding Icon}"
-                                                           Width="16" Height="16"
-                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
-                                                </Grid>
+                            <TextBlock x:Name="TrayNoAppsText"
+                                       Text="{Binding Source={x:Static local:Loc.Instance}, Path=NoAppsText}"
+                                       Foreground="{DynamicResource TextSubtleBrush}"
+                                       FontSize="12"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,12"
+                                       Visibility="Collapsed"/>
 
-                                                <TextBlock Grid.Column="1"
-                                                           Text="{Binding Name}"
-                                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                                           FontSize="12"
-                                                           FontWeight="Medium"
-                                                           VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis"/>
-
-                                                <Button Grid.Column="2"
-                                                        Style="{StaticResource RouteBtnStyle}"
-                                                        Visibility="{Binding CanRoute, Converter={StaticResource BoolToVis}}"
-                                                        Click="AppRoute_Click"
-                                                        ToolTip="{Binding RouteTooltip}"
-                                                        Margin="5,0,3,0"
-                                                        VerticalAlignment="Center"/>
-
-                                                <TextBlock Grid.Column="3"
-                                                           Text="{Binding PercentText}"
-                                                           Foreground="{DynamicResource TextMutedBrush}"
-                                                           FontSize="11"
-                                                           HorizontalAlignment="Right"
-                                                           VerticalAlignment="Center"/>
-                                            </Grid>
-
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Button Style="{StaticResource MuteBtnStyle}"
-                                                        Click="AppMute_Click"
-                                                        Margin="0,0,6,0">
-                                                    <Viewbox Width="13" Height="13">
-                                                        <Grid Width="24" Height="24">
-                                                            <Path Data="{x:Static local:IconAssets.SpeakerBodyGeometry}"
-                                                                  Fill="{DynamicResource AccentBrush}"
-                                                                  IsHitTestVisible="False">
-                                                                <Path.Clip>
-                                                                    <RectangleGeometry Rect="{Binding IconFillClipRect}"/>
-                                                                </Path.Clip>
-                                                            </Path>
-                                                            <Path Data="{Binding MuteIconGeometry}"
-                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                                  StrokeThickness="1.8"
-                                                                  StrokeLineJoin="Round"
-                                                                  StrokeStartLineCap="Round"
-                                                                  StrokeEndLineCap="Round"
-                                                                  Fill="Transparent"/>
-                                                        </Grid>
-                                                    </Viewbox>
-                                                </Button>
-
-                                                <!-- Полоска микшера + скачущая фоновая полоска уровня звука под ней -->
-                                                <Grid Grid.Column="1" VerticalAlignment="Center">
-                                                    <Border Height="7"
-                                                            CornerRadius="3.5"
-                                                            VerticalAlignment="Bottom"
-                                                            Margin="0,0,0,1"
-                                                            IsHitTestVisible="False"
-                                                            Background="{DynamicResource MeterBarBrush}"
-                                                            RenderTransformOrigin="0,0.5">
-                                                        <Border.RenderTransform>
-                                                            <ScaleTransform ScaleX="{Binding PeakLevel}" ScaleY="1"/>
-                                                        </Border.RenderTransform>
-                                                    </Border>
-                                                    <Slider Value="{Binding Volume, Mode=TwoWay}"
-                                                            Foreground="{Binding SliderBrush}"
-                                                            Style="{StaticResource MinimalSliderStyle}"/>
-                                                </Grid>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
-                                            <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                            <!-- Свёрнутый блок скрытых приложений -->
+                            <Expander x:Name="TrayHiddenAppsExpander"
+                                      Style="{StaticResource MinimalExpanderStyle}"
+                                      IsExpanded="False"
+                                      Margin="0,4,0,0"
+                                      Visibility="Collapsed"
+                                      Expanded="TrayHiddenAppsExpander_Changed"
+                                      Collapsed="TrayHiddenAppsExpander_Changed">
+                                <Expander.Header>
+                                    <TextBlock x:Name="TrayHiddenAppsHeaderText"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               FontSize="11"
+                                               FontWeight="Medium"/>
+                                </Expander.Header>
+                                <ItemsControl x:Name="TrayHiddenAppsList"
+                                              ItemTemplate="{StaticResource TrayHiddenAppTemplate}"/>
+                            </Expander>
+                        </StackPanel>
                     </ScrollViewer>
-
-                    <TextBlock x:Name="TrayNoAppsText"
-                               Text="{Binding Source={x:Static local:Loc.Instance}, Path=NoAppsText}"
-                               Foreground="{DynamicResource TextSubtleBrush}"
-                               FontSize="12"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center"
-                               Margin="0,12"
-                               Visibility="Collapsed"/>
                 </Grid>
 
-                <!-- Общая громкость текущего устройства + кнопка быстрого переключения Выравнивания громкости -->
+                <!-- Общая громкость текущего устройства + кнопка Выравнивания громкости -->
                 <Border x:Name="TrayMasterCard"
                         Grid.Row="3"
                         Background="{DynamicResource CardBgBrush}"
@@ -543,7 +721,6 @@
                                 </Viewbox>
                             </Button>
 
-                            <!-- Слайдер общей громкости + живая фоновая полоска -->
                             <Grid Grid.Column="1" VerticalAlignment="Center">
                                 <Border Height="7"
                                         CornerRadius="3.5"

@@ -24,6 +24,9 @@ public sealed class AppSettings
     public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> RenderOrder { get; set; } = new();
     public List<string> CaptureOrder { get; set; } = new();
+    public List<string> FavoriteApps { get; set; } = new();
+    public List<string> HiddenApps { get; set; } = new();
+    public List<string> AppOrder { get; set; } = new();
 }
 
 public static class SettingsStore
@@ -83,8 +86,11 @@ public static class SettingsStore
             }
 
             data.Favorites = cleanFavorites;
-            data.RenderOrder = SanitizeOrderList(data.RenderOrder);
-            data.CaptureOrder = SanitizeOrderList(data.CaptureOrder);
+            data.RenderOrder = SanitizeEndpointList(data.RenderOrder);
+            data.CaptureOrder = SanitizeEndpointList(data.CaptureOrder);
+            data.FavoriteApps = SanitizeAppKeyList(data.FavoriteApps);
+            data.HiddenApps = SanitizeAppKeyList(data.HiddenApps);
+            data.AppOrder = SanitizeAppKeyList(data.AppOrder);
             return data;
         }
         catch
@@ -108,7 +114,7 @@ public static class SettingsStore
         catch { }
     }
 
-    private static List<string> SanitizeOrderList(List<string>? source)
+    private static List<string> SanitizeEndpointList(List<string>? source)
     {
         var result = new List<string>();
         if (source == null) return result;
@@ -118,6 +124,22 @@ public static class SettingsStore
             if (result.Count >= MaxOrderEntries) break;
             if (AudioManager.IsValidEndpointId(id) && seen.Add(id))
                 result.Add(id);
+        }
+        return result;
+    }
+
+    private static List<string> SanitizeAppKeyList(List<string>? source)
+    {
+        var result = new List<string>();
+        if (source == null) return result;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in source)
+        {
+            if (result.Count >= MaxOrderEntries) break;
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string clean = Truncate(raw.Trim().ToLowerInvariant(), 96);
+            if (seen.Add(clean))
+                result.Add(clean);
         }
         return result;
     }
