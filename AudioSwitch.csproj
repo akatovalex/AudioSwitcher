@@ -10,5 +10,8 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
+    <Version>1.1.8.1</Version>
+    <AssemblyVersion>1.1.8.1</AssemblyVersion>
+    <FileVersion>1.1.8.1</FileVersion>
   </PropertyGroup>
 </Project>
