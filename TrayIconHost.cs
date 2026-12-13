@@ -61,7 +61,7 @@ public sealed class TrayIconHost : IDisposable
     private long _lastDoubleClickTick;
     private long _lastRectRefreshTick;
     private string _currentTip = "AudioSwitch";
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public event Action? LeftClick;
     public event Action? RightClick;
@@ -181,11 +181,7 @@ public sealed class TrayIconHost : IDisposable
             return true;
         }
 
-        if (_cachedIconRect is { } snap)
-        {
-            rect = snap.Value;
-            return true;
-        }
+        _cachedIconRect = null;
 
         rect = default;
         return false;
@@ -299,6 +295,7 @@ public sealed class TrayIconHost : IDisposable
 
     private void HookThreadLoop()
     {
+        PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
         _hookThreadId = GetCurrentThreadId();
         using (var proc = Process.GetCurrentProcess())
         using (var mod = proc.MainModule)
@@ -314,7 +311,7 @@ public sealed class TrayIconHost : IDisposable
 
         try
         {
-            while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+            while (!_disposed && GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
             {
                 TranslateMessage(ref msg);
                 DispatchMessage(ref msg);
@@ -329,12 +326,13 @@ public sealed class TrayIconHost : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && (uint)wParam.ToInt64() == WM_MOUSEWHEEL)
+        if (!_disposed && nCode >= 0 && (uint)wParam.ToInt64() == WM_MOUSEWHEEL)
         {
             var snap = _cachedIconRect;
             if (snap != null)
             {
                 var info = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                if ((info.flags & 1u) != 0) return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
                 RECT rect = snap.Value;
                 if (info.pt.X >= rect.Left && info.pt.X <= rect.Right
                     && info.pt.Y >= rect.Top && info.pt.Y <= rect.Bottom)
@@ -396,7 +394,10 @@ public sealed class TrayIconHost : IDisposable
 
         IntPtr hbmColor = CreateDIBSection(IntPtr.Zero, ref bmi, 0, out IntPtr bitsPtr, IntPtr.Zero, 0);
         if (hbmColor == IntPtr.Zero || bitsPtr == IntPtr.Zero)
+        {
+            if (hbmColor != IntPtr.Zero) DeleteObject(hbmColor);
             return IntPtr.Zero;
+        }
 
         IntPtr hbmMask = IntPtr.Zero;
         try
@@ -404,6 +405,7 @@ public sealed class TrayIconHost : IDisposable
             Marshal.Copy(pixels, 0, bitsPtr, pixels.Length);
             hbmMask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
 
+            if (hbmMask == IntPtr.Zero) return IntPtr.Zero;
             var iconInfo = new ICONINFO
             {
                 fIcon = true,
@@ -430,7 +432,7 @@ public sealed class TrayIconHost : IDisposable
             _hookThread.Join(500);
         }
 
-        _hookReady.Dispose();
+        if (!_hookThread.IsAlive) _hookReady.Dispose();
 
         var data = CreateBaseNotifyData();
         Shell_NotifyIcon(NIM_DELETE, ref data);
@@ -557,6 +559,9 @@ public sealed class TrayIconHost : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
 
     [DllImport("user32.dll")]
     private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);

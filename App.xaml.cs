@@ -22,14 +22,35 @@ public partial class App : Application
 
         base.OnStartup(e);
 
-        bool isElevatedRestart = e.Args.Contains("--elevated-op", StringComparer.Ordinal);
+        if (e.Args.Contains("--elevated-op", StringComparer.Ordinal))
+        {
+            int result = 1;
+            try
+            {
+                using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var principal = new System.Security.Principal.WindowsPrincipal(identity);
+                if (e.Args.Length == 4 && e.Args[0] == "--elevated-op"
+                    && principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)
+                    && AudioManager.IsValidEndpointId(e.Args[2]) && e.Args[3] is "0" or "1"
+                    && e.Args[1] is "visibility" or "loudness")
+                {
+                    using var audio = new AudioManager();
+                    result = (e.Args[1] == "visibility"
+                        ? audio.SetDeviceEnabled(e.Args[2], e.Args[3] == "1")
+                        : audio.SetLoudnessEqualization(e.Args[2], e.Args[3] == "1")) == 0 ? 0 : 1;
+                }
+            }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceError(ex.ToString()); }
+            Shutdown(result);
+            return;
+        }
         bool startInTray = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
 
         _instanceMutex = new Mutex(false, MutexName);
         bool acquired;
         try
         {
-            acquired = _instanceMutex.WaitOne(isElevatedRestart ? TimeSpan.FromSeconds(3) : TimeSpan.Zero, false);
+            acquired = _instanceMutex.WaitOne(TimeSpan.Zero, false);
         }
         catch (AbandonedMutexException)
         {

@@ -50,12 +50,11 @@ public static class SettingsStore
     {
         try
         {
-            var fi = new FileInfo(FilePath);
-            if (!fi.Exists || fi.Length > MaxSettingsFileBytes)
-                return new AppSettings();
-
-            string json = File.ReadAllText(FilePath);
-            var data = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
+            using var stream = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length > MaxSettingsFileBytes) return new AppSettings();
+            byte[] bytes = new byte[(int)stream.Length];
+            stream.ReadExactly(bytes);
+            var data = JsonSerializer.Deserialize<AppSettings>(bytes, JsonOptions);
             if (data == null)
                 return new AppSettings();
 
@@ -101,17 +100,28 @@ public static class SettingsStore
 
     public static void Save(AppSettings settings)
     {
+        string? tempPath = null;
         try
         {
             string? dir = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
 
-            string tempPath = FilePath + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(settings, JsonOptions));
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(settings, JsonOptions);
+            if (bytes.Length > MaxSettingsFileBytes) return;
+            tempPath = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(tempPath, FilePath, overwrite: true);
         }
-        catch { }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError(ex.ToString()); }
+        finally
+        {
+            if (tempPath != null) { try { File.Delete(tempPath); } catch { } }
+        }
     }
 
     private static List<string> SanitizeEndpointList(List<string>? source)

@@ -219,7 +219,7 @@ public partial class TrayFlyoutWindow : Window
 
     private static double SmoothPeak(double current, float raw)
     {
-        double target = Math.Clamp(raw, 0f, 1f);
+        double target = float.IsFinite(raw) ? Math.Clamp(raw, 0f, 1f) : 0f;
         double next = target >= current ? target : current * 0.68;
         return next < 0.01 ? 0.0 : next;
     }
@@ -648,14 +648,14 @@ public partial class TrayFlyoutWindow : Window
 
     private void AppCard_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(AppDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Effects = _isDraggingItem && e.Data.GetDataPresent(AppDragFormat, false) ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void AppCard_Drop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(AppDragFormat)) return;
-        if (e.Data.GetData(AppDragFormat) is not string draggedKey) return;
+        if (!_isDraggingItem || !e.Data.GetDataPresent(AppDragFormat, false)) return;
+        if (e.Data.GetData(AppDragFormat, false) is not string draggedKey) return;
         if (sender is not FrameworkElement { DataContext: AppSessionVm target }) return;
 
         if (!string.Equals(draggedKey, target.AppKey, StringComparison.OrdinalIgnoreCase))
@@ -832,14 +832,14 @@ public partial class TrayFlyoutWindow : Window
 
     private void DeviceCard_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DeviceDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Effects = _isDraggingItem && e.Data.GetDataPresent(DeviceDragFormat, false) ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void DeviceCard_Drop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DeviceDragFormat)) return;
-        if (e.Data.GetData(DeviceDragFormat) is not string draggedId) return;
+        if (!_isDraggingItem || !e.Data.GetDataPresent(DeviceDragFormat, false)) return;
+        if (e.Data.GetData(DeviceDragFormat, false) is not string draggedId) return;
         if (sender is not FrameworkElement { DataContext: AudioDeviceInfo target }) return;
 
         if (!string.Equals(draggedId, target.Id, StringComparison.OrdinalIgnoreCase))

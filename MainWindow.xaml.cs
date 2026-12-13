@@ -134,7 +134,6 @@ public partial class MainWindow : Window
         ThemeManager.ThemeChanged += OnThemeChanged;
         Loc.Instance.LanguageChanged += OnLanguageChanged;
 
-        ProcessStartupElevatedCommand();
 
         _trayFlyout = new TrayFlyoutWindow(this);
         _trayIconHost = new TrayIconHost(Dispatcher);
@@ -149,6 +148,7 @@ public partial class MainWindow : Window
 
     public void ShowMainWindow()
     {
+        if (_isExplicitExit) return;
         _idleTrimTimer.Stop();
         _trayFlyout?.HideFlyout();
 
@@ -521,7 +521,7 @@ public partial class MainWindow : Window
 
     private static double SmoothPeak(double current, float raw)
     {
-        double target = Math.Clamp(raw, 0f, 1f);
+        double target = float.IsFinite(raw) ? Math.Clamp(raw, 0f, 1f) : 0f;
         double next = target >= current ? target : current * 0.68;
         return next < 0.01 ? 0.0 : next;
     }
@@ -1338,14 +1338,14 @@ public partial class MainWindow : Window
 
     private void DeviceCard_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DeviceDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Effects = _isDraggingItem && e.Data.GetDataPresent(DeviceDragFormat, false) ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void DeviceCard_Drop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DeviceDragFormat)) return;
-        if (e.Data.GetData(DeviceDragFormat) is not string draggedId) return;
+        if (!_isDraggingItem || !e.Data.GetDataPresent(DeviceDragFormat, false)) return;
+        if (e.Data.GetData(DeviceDragFormat, false) is not string draggedId) return;
         if (sender is not FrameworkElement { DataContext: AudioDeviceInfo target }) return;
 
         if (!string.Equals(draggedId, target.Id, StringComparison.OrdinalIgnoreCase))
@@ -1407,14 +1407,14 @@ public partial class MainWindow : Window
 
     private void AppCard_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(AppDragFormat) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Effects = _isDraggingItem && e.Data.GetDataPresent(AppDragFormat, false) ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void AppCard_Drop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(AppDragFormat)) return;
-        if (e.Data.GetData(AppDragFormat) is not string draggedKey) return;
+        if (!_isDraggingItem || !e.Data.GetDataPresent(AppDragFormat, false)) return;
+        if (e.Data.GetData(AppDragFormat, false) is not string draggedKey) return;
         if (sender is not FrameworkElement { DataContext: AppSessionVm target }) return;
 
         if (!string.Equals(draggedKey, target.AppKey, StringComparison.OrdinalIgnoreCase))
@@ -1457,32 +1457,7 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void ProcessStartupElevatedCommand()
-    {
-        if (_audioManager == null) return;
-        string[] args = Environment.GetCommandLineArgs();
-        for (int i = 0; i < args.Length - 3; i++)
-        {
-            if (args[i] != "--elevated-op")
-                continue;
-
-            string op = args[i + 1];
-            string devId = args[i + 2];
-            string rawVal = args[i + 3];
-
-            if (!AudioManager.IsValidEndpointId(devId) || (rawVal != "0" && rawVal != "1"))
-                break;
-
-            bool val = rawVal == "1";
-            if (op == "visibility")
-                _audioManager.SetDeviceEnabled(devId, val);
-            else if (op == "loudness")
-                _audioManager.SetLoudnessEqualization(devId, val);
-            break;
-        }
-    }
-
-    private void RestartElevatedForAction(string op, string deviceId, string val)
+    private async void RestartElevatedForAction(string op, string deviceId, string val)
     {
         if (op is not ("visibility" or "loudness")) return;
         if (val is not ("0" or "1")) return;
@@ -1503,8 +1478,7 @@ public partial class MainWindow : Window
 
         if (Path.GetFileName(processPath).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
         {
-            string entryDll = Environment.GetCommandLineArgs()[0];
-            psi.ArgumentList.Add(entryDll);
+            return; // Do not elevate the generic dotnet host.
         }
 
         psi.ArgumentList.Add("--elevated-op");
@@ -1514,8 +1488,13 @@ public partial class MainWindow : Window
 
         try
         {
-            Process.Start(psi);
-            HandleExitApplication();
+            using var child = Process.Start(psi);
+            if (child == null) return;
+            await child.WaitForExitAsync();
+            if (_isExplicitExit) return;
+            if (child.ExitCode != 0)
+                MessageBox.Show(Loc.Instance.IsEnglish ? "Audio operation failed." : "Не удалось изменить параметры звука.", "AudioSwitch");
+            ScheduleSystemAudioRefresh();
         }
         catch (Win32Exception)
         {

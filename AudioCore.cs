@@ -183,7 +183,7 @@ public sealed class AudioManager : IDisposable
     }
 
     public static bool IsValidEndpointId(string? deviceId) =>
-        !string.IsNullOrEmpty(deviceId) && EndpointIdRegex.IsMatch(deviceId);
+        !string.IsNullOrEmpty(deviceId) && deviceId.Length <= 80 && EndpointIdRegex.IsMatch(deviceId) && !deviceId.EndsWith('\n');
 
     public void ClearTransientCaches()
     {
@@ -2015,7 +2015,10 @@ internal sealed class AudioPolicyConfigClient : IDisposable
             hr = _factoryDownlevel.GetPersistedDefaultAudioEndpoint(processId, EDataFlow.eRender, ERole.eMultimedia, out hstr);
 
         if (hr != 0 || hstr == IntPtr.Zero)
+        {
+            if (hstr != IntPtr.Zero) WindowsDeleteString(hstr);
             return null;
+        }
 
         try
         {

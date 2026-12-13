@@ -370,7 +370,7 @@ public sealed class AppSessionVm : INotifyPropertyChanged
 
     public void UpdatePeakLevel(float rawPeak)
     {
-        double target = IsEffectivelyMuted ? 0.0 : Math.Clamp(rawPeak, 0f, 1f);
+        double target = IsEffectivelyMuted || !float.IsFinite(rawPeak) ? 0.0 : Math.Clamp(rawPeak, 0f, 1f);
         double next = target >= _peakLevel ? target : _peakLevel * 0.68;
         if (next < 0.01)
             next = 0.0;
