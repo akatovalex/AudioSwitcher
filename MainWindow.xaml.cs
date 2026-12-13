@@ -71,6 +71,10 @@ public partial class MainWindow : Window
         _settings = settings;
         _isUpdatingUi = true;
         InitializeComponent();
+        var version = typeof(MainWindow).Assembly.GetName().Version;
+        AppVersionText.Text = version is null
+            ? "AudioSwitch"
+            : $"AudioSwitch v{version.ToString(version.Revision > 0 ? 4 : 3)}";
         Icon = IconAssets.CreateMegaphoneImageSource();
         Topmost = _settings.AlwaysOnTop;
 

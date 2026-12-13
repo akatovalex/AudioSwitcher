@@ -1040,6 +1040,13 @@
                         <Button Content="{Binding Source={x:Static local:Loc.Instance}, Path=WindowsSoundSettings}"
                                 Style="{StaticResource PopupMenuBtnStyle}"
                                 Click="OpenWindowsSoundSettings_Click"/>
+
+                        <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="2,5,2,5"/>
+                        <TextBlock x:Name="AppVersionText"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   FontSize="10.5"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,2,0,1"/>
                     </StackPanel>
                 </Border>
             </Popup>
