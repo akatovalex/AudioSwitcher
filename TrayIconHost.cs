@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -50,6 +49,7 @@ public sealed class TrayIconHost : IDisposable
 
     private volatile RectSnapshot? _cachedIconRect;
     private IntPtr _hIcon;
+    private IconKind _lastStyle;
     private int _lastIconVolume = -1;
     private bool _lastIconMuted;
     private Color _lastIconFillColor;
@@ -69,7 +69,7 @@ public sealed class TrayIconHost : IDisposable
     public event Action<int>? WheelSteps;
     public event Action? SystemThemeOrWallpaperChanged;
 
-    public TrayIconHost(Dispatcher dispatcher)
+    internal TrayIconHost(Dispatcher dispatcher, IconKind kind)
     {
         _dispatcher = dispatcher;
         _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
@@ -87,7 +87,7 @@ public sealed class TrayIconHost : IDisposable
         _hwndSource.AddHook(WndProc);
 
         Color outline = ResolveTaskbarOutlineColor();
-        _hIcon = CreateMegaphoneHIcon(32, 0, true, IconAssets.GetAccentColor(), outline, false, IconAssets.GetMicColor());
+        _hIcon = CreateHIcon(kind, 32, 0, true, IconAssets.GetAccentColor(), outline, false, IconAssets.GetMicColor());
         AddIcon();
         RefreshCachedIconRect(force: true);
 
@@ -102,13 +102,15 @@ public sealed class TrayIconHost : IDisposable
         _hookReady.Wait(500);
     }
 
-    public void UpdateState(
+    internal void UpdateState(
+        IconKind kind,
         string tooltip,
         int volumePercent,
         bool isMuted,
         Color accentColor,
         bool showMicDot,
-        Color micDotColor)
+        Color micDotColor,
+        Color outlineColor)
     {
         if (_disposed) return;
 
@@ -117,9 +119,8 @@ public sealed class TrayIconHost : IDisposable
 
         int clamped = Math.Clamp(volumePercent, 0, 100);
         bool effMuted = isMuted || clamped <= 0;
-        Color outlineColor = ResolveTaskbarOutlineColor();
 
-        bool iconChanged = _lastIconVolume != clamped
+        bool iconChanged = _lastStyle != kind || _lastIconVolume != clamped
                            || _lastIconMuted != effMuted
                            || _lastIconFillColor != accentColor
                            || _lastIconOutlineColor != outlineColor
@@ -137,11 +138,12 @@ public sealed class TrayIconHost : IDisposable
 
         if (iconChanged)
         {
-            IntPtr nextIcon = CreateMegaphoneHIcon(32, clamped, effMuted, accentColor, outlineColor, showMicDot, micDotColor);
+            IntPtr nextIcon = CreateHIcon(kind, 32, clamped, effMuted, accentColor, outlineColor, showMicDot, micDotColor);
             if (nextIcon != IntPtr.Zero)
             {
                 oldIcon = _hIcon;
                 _hIcon = nextIcon;
+                _lastStyle = kind;
                 _lastIconVolume = clamped;
                 _lastIconMuted = effMuted;
                 _lastIconFillColor = accentColor;
@@ -187,7 +189,7 @@ public sealed class TrayIconHost : IDisposable
         return false;
     }
 
-    private static Color ResolveTaskbarOutlineColor()
+    internal static Color ResolveTaskbarOutlineColor()
     {
         try
         {
@@ -352,7 +354,8 @@ public sealed class TrayIconHost : IDisposable
         return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
-    private static IntPtr CreateMegaphoneHIcon(
+    private static IntPtr CreateHIcon(
+        IconKind kind,
         int size,
         int volumePercent,
         bool isMuted,
@@ -361,26 +364,8 @@ public sealed class TrayIconHost : IDisposable
         bool showMicDot,
         Color micDotColor)
     {
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
-        {
-            dc.PushTransform(new ScaleTransform(size / 256.0, size / 256.0));
-            dc.DrawDrawing(IconAssets.CreateMegaphoneDrawing(
-                volumePercent,
-                isMuted,
-                fillColor,
-                outlineColor,
-                showMicDot,
-                micDotColor));
-            dc.Pop();
-        }
-
-        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(visual);
-
-        int stride = size * 4;
-        byte[] pixels = new byte[stride * size];
-        rtb.CopyPixels(pixels, stride, 0);
+        byte[] pixels = AppIcons.Pixels(kind, size, volumePercent, isMuted,
+            fillColor, outlineColor, showMicDot, micDotColor);
 
         var bmi = new BITMAPINFOHEADER
         {

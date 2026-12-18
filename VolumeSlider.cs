@@ -1,0 +1,95 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace AudioSwitch;
+
+public sealed class VolumeSlider : Slider
+{
+    public event EventHandler? DragFinished;
+    private Track? _track;
+    private bool _dragging;
+    private double _offset;
+    private TimeSpan? _lastFrame;
+
+    public VolumeSlider()
+    {
+        Unloaded += (_, _) => EndDrag();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) EndDrag(); };
+    }
+
+    public override void OnApplyTemplate()
+    {
+        EndDrag();
+        base.OnApplyTemplate();
+        _track = GetTemplateChild("PART_Track") as Track;
+    }
+
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (_track?.Thumb is not Thumb thumb || _track.ActualWidth <= thumb.ActualWidth)
+        {
+            base.OnPreviewMouseLeftButtonDown(e);
+            return;
+        }
+        _offset = thumb.IsMouseOver ? e.GetPosition(thumb).X - thumb.ActualWidth / 2 : 0;
+        Focus();
+        if (!CaptureMouse()) return;
+        e.Handled = true;
+        if (!_dragging)
+        {
+            _dragging = true;
+            CompositionTarget.Rendering += RenderDrag;
+        }
+        MoveTo(e.GetPosition(_track).X);
+    }
+
+    private void RenderDrag(object? sender, EventArgs e)
+    {
+        if (!IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed || _track == null)
+        {
+            EndDrag();
+            return;
+        }
+        if (e is RenderingEventArgs frame)
+        {
+            if (_lastFrame == frame.RenderingTime) return;
+            _lastFrame = frame.RenderingTime;
+        }
+        MoveTo(Mouse.GetPosition(_track).X);
+    }
+
+    private void MoveTo(double x)
+    {
+        if (_track?.Thumb is not Thumb thumb || !double.IsFinite(x)) return;
+        double fraction = LayoutOrder.Position(x - _offset, _track.ActualWidth, thumb.ActualWidth);
+        if (IsDirectionReversed) fraction = 1 - fraction;
+        SetCurrentValue(ValueProperty, LayoutOrder.SliderValue(fraction, Minimum, Maximum, IsSnapToTickEnabled ? TickFrequency : 0));
+    }
+
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if (!_dragging) { base.OnPreviewMouseLeftButtonUp(e); return; }
+        e.Handled = true;
+        try { if (_track != null) MoveTo(e.GetPosition(_track).X); }
+        finally { EndDrag(); }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        EndDrag();
+        base.OnLostMouseCapture(e);
+    }
+
+    private void EndDrag()
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        _lastFrame = null;
+        CompositionTarget.Rendering -= RenderDrag;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        DragFinished?.Invoke(this, EventArgs.Empty);
+    }
+}

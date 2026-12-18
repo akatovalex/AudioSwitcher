@@ -1,0 +1,63 @@
+name: AudioSwitch Windows release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: audioswitch-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.event.deleted == false
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the tagged source without relying on local Git object format
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/zipball/$GITHUB_SHA" -o source.zip
+          mkdir unpacked
+          if command -v unzip >/dev/null; then
+            unzip -q source.zip -d unpacked
+          else
+            7z x -y source.zip -ounpacked
+          fi
+          roots=(unpacked/*)
+          [[ ${#roots[@]} == 1 ]]
+          mv "${roots[0]}" project
+          grep -Fq "<Version>${GITHUB_REF_NAME#v}</Version>" project/AudioSwitch.csproj
+          test -f "project/RELEASE-${GITHUB_REF_NAME#v}.md"
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test WPF layout and build the Windows EXE
+        shell: cmd
+        working-directory: project
+        run: call Build.bat
+      - name: Verify and publish both assets
+        shell: bash
+        working-directory: project
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          dir="artifacts/$tag"
+          (cd "$dir" && sha256sum -c SHA256SUMS.txt)
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')
+          [[ "$commit" == "$GITHUB_SHA" ]]
+          gh release create "$tag" "$dir/AudioSwitch.exe" "$dir/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "AudioSwitch $tag" \
+            --notes-file "RELEASE-${tag#v}.md"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,url > release.json
+          jq -e '(.isDraft == false) and ([.assets[].name] | contains(["AudioSwitch.exe","SHA256SUMS.txt"]))' release.json
+          jq -r '.url' release.json >> "$GITHUB_STEP_SUMMARY"

@@ -4,31 +4,6 @@ using Microsoft.Win32;
 
 namespace AudioSwitch;
 
-public sealed class FavoriteEntry
-{
-    public string Title { get; set; } = string.Empty;
-    public string Subtitle { get; set; } = string.Empty;
-    public EDataFlow Flow { get; set; }
-}
-
-public sealed class AppSettings
-{
-    public int? WindowX { get; set; }
-    public int? WindowY { get; set; }
-    public string LastTab { get; set; } = "Mixer";
-    public double UiScale { get; set; } = 1.0;
-    public string Theme { get; set; } = "Auto";
-    public string Language { get; set; } = "RU";
-    public bool AlwaysOnTop { get; set; } = false;
-    public bool MinimizeToTrayOnClose { get; set; } = true;
-    public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public List<string> RenderOrder { get; set; } = new();
-    public List<string> CaptureOrder { get; set; } = new();
-    public List<string> FavoriteApps { get; set; } = new();
-    public List<string> HiddenApps { get; set; } = new();
-    public List<string> AppOrder { get; set; } = new();
-}
-
 public static class SettingsStore
 {
     private const long MaxSettingsFileBytes = 512 * 1024;
@@ -63,6 +38,7 @@ public static class SettingsStore
                 ? Math.Clamp(Math.Round(data.UiScale, 2), 0.8, 1.8)
                 : 1.0;
             data.Theme = ThemeManager.NormalizeMode(data.Theme);
+            data.IconStyle = IconPixels.Parse(data.IconStyle).ToString();
             data.Language = string.Equals(data.Language, "EN", StringComparison.OrdinalIgnoreCase) ? "EN" : "RU";
 
             var cleanFavorites = new Dictionary<string, FavoriteEntry>(StringComparer.OrdinalIgnoreCase);

@@ -252,6 +252,19 @@ public sealed class AppSessionVm : INotifyPropertyChanged
 
     public bool IsEffectivelyMuted => IsMuted || Volume <= 0;
 
+    private double _sliderValue;
+    public double SliderValue
+    {
+        get => _sliderValue;
+        set
+        {
+            if (!double.IsFinite(value) || _sliderValue == value) return;
+            _sliderValue = Math.Clamp(value, 0, 100);
+            Volume = (int)Math.Round(_sliderValue);
+            OnPropertyChanged();
+        }
+    }
+
     public int Volume
     {
         get => _volume;
@@ -354,7 +367,7 @@ public sealed class AppSessionVm : INotifyPropertyChanged
         {
             Name = snap.Name;
             Icon = snap.Icon;
-            Volume = snap.VolumePercent;
+            SliderValue = snap.VolumePercent;
             IsMuted = snap.IsMuted;
             IsFavorite = snap.IsFavorite;
             IsHidden = snap.IsHidden;

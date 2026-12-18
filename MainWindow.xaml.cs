@@ -17,7 +17,7 @@ public partial class MainWindow : Window
 {
     private const double BaseInnerWidth = 350.0;
     private const double OuterBorderMargin = 8.0;
-    private const double SettingsPopupBaseWidth = 252.0;
+    private const double SettingsPopupBaseWidth = 276.0;
     private const double MinUiScale = 0.8;
     private const double MaxUiScale = 1.8;
     private const string DeviceDragFormat = "AudioSwitch.MainDeviceId";
@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     private TrayIconHost? _trayIconHost;
     private TrayFlyoutWindow? _trayFlyout;
     private Action? _devicesChangedHandler;
+    private bool _invalidateDevices;
+    internal bool VolumeBusy => (Mouse.Captured is VolumeSlider slider && slider != ScaleSlider) || _audioManager?.IsWritingVolume == true;
     private EDataFlow _currentDeviceFlow = EDataFlow.eRender;
 
     private bool _isUpdatingUi;
@@ -52,6 +54,7 @@ public partial class MainWindow : Window
     private string _micDeviceTitle = string.Empty;
     private double _micPeak;
     private bool _manualHeightOverride;
+    private double? _tabBottom;
     private bool _isExplicitExit;
     private bool _runtimeInitialized;
     private bool _pendingPopupScaleUpdate;
@@ -75,7 +78,9 @@ public partial class MainWindow : Window
         AppVersionText.Text = version is null
             ? "AudioSwitch"
             : $"AudioSwitch v{version.ToString(version.Revision > 0 ? 4 : 3)}";
-        Icon = IconAssets.CreateMegaphoneImageSource();
+        // A detached Popup can also open from the tray before the main HWND exists.
+        if (SettingsPopup.Parent is Panel host) host.Children.Remove(SettingsPopup);
+        Icon = AppIcons.Image(SelectedIcon, TrayIconHost.ResolveTaskbarOutlineColor());
         Topmost = _settings.AlwaysOnTop;
 
         AppsList.ItemsSource = _appSessions;
@@ -94,7 +99,7 @@ public partial class MainWindow : Window
         _mixerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _mixerTimer.Tick += (_, _) =>
         {
-            if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized && Mouse.LeftButton != MouseButtonState.Pressed)
+            if (IsVisible && WindowState != WindowState.Minimized && Mouse.LeftButton != MouseButtonState.Pressed)
                 RefreshMixer();
         };
 
@@ -132,7 +137,11 @@ public partial class MainWindow : Window
         _runtimeInitialized = true;
 
         _audioManager = new AudioManager();
-        _devicesChangedHandler = () => Dispatcher.BeginInvoke(ScheduleSystemAudioRefresh);
+        _devicesChangedHandler = () => Dispatcher.BeginInvoke(() =>
+        {
+            _invalidateDevices = true;
+            ScheduleSystemAudioRefresh();
+        });
         _audioManager.DevicesChanged += _devicesChangedHandler;
 
         ThemeManager.ThemeChanged += OnThemeChanged;
@@ -140,7 +149,7 @@ public partial class MainWindow : Window
 
 
         _trayFlyout = new TrayFlyoutWindow(this);
-        _trayIconHost = new TrayIconHost(Dispatcher);
+        _trayIconHost = new TrayIconHost(Dispatcher, SelectedIcon);
         _trayIconHost.LeftClick += OnTrayLeftClick;
         _trayIconHost.RightClick += OnTrayRightClick;
         _trayIconHost.MiddleOrDoubleClick += ShowMainWindow;
@@ -199,21 +208,14 @@ public partial class MainWindow : Window
         if (_trayFlyout?.IsVisible == true) return;
 
         _audioManager?.ClearTransientCaches();
-
-        try
-        {
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
-        }
-        catch { }
     }
 
     public void HandleExitApplication()
     {
         if (_isExplicitExit) return;
         _isExplicitExit = true;
+        SettingsPopup.IsOpen = false;
+        if (Mouse.Captured is VolumeSlider slider) slider.ReleaseMouseCapture();
 
         _mixerTimer.Stop();
         _meterTimer.Stop();
@@ -290,7 +292,7 @@ public partial class MainWindow : Window
         _audioManager.AdjustMasterVolume(steps * 2);
         UpdateTrayVisuals();
 
-        if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized)
+        if (IsVisible && WindowState != WindowState.Minimized)
             RefreshMixer();
 
         if (_trayFlyout?.IsVisible == true)
@@ -303,14 +305,22 @@ public partial class MainWindow : Window
         _themeRefreshDebounceTimer.Start();
     }
 
-    private void ScheduleSystemAudioRefresh()
+    internal void ScheduleSystemAudioRefresh()
     {
+        if (_isExplicitExit) return;
         _audioChangeDebounceTimer.Stop();
         _audioChangeDebounceTimer.Start();
     }
 
     private void ProcessDebouncedSystemAudioChange()
     {
+        if (_isExplicitExit) return;
+        if (VolumeBusy) { ScheduleSystemAudioRefresh(); return; }
+        if (_invalidateDevices)
+        {
+            _invalidateDevices = false;
+            _audioManager?.InvalidateDeviceCache();
+        }
         UpdateTrayVisuals();
 
         if (IsVisible && WindowState != WindowState.Minimized)
@@ -323,7 +333,7 @@ public partial class MainWindow : Window
     public void NotifyExternalAudioChange()
     {
         UpdateTrayVisuals();
-        if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized)
+        if (IsVisible && WindowState != WindowState.Minimized)
             RefreshMixer();
     }
 
@@ -347,6 +357,9 @@ public partial class MainWindow : Window
         UpdateTrayVisualsFromCached();
     }
 
+    private (IconKind Kind, int Volume, bool Mute, bool Mic, Color Accent, Color Dot, Color Ink)? _windowIconState;
+    private IconKind SelectedIcon => IconPixels.Parse(_settings.IconStyle);
+
     private void UpdateTrayVisualsFromCached()
     {
         if (_trayIconHost == null) return;
@@ -361,13 +374,24 @@ public partial class MainWindow : Window
             _micPercent,
             _micMuted);
 
+        var kind = SelectedIcon;
+        var state = (kind, _masterPercent, _masterMuted, showMicDot,
+            Accent: IconAssets.GetAccentColor(), Dot: IconAssets.GetMicColor(), Ink: TrayIconHost.ResolveTaskbarOutlineColor());
+        if (_windowIconState != state)
+        {
+            if (kind != IconKind.Classic || _windowIconState?.Kind != kind)
+                Icon = AppIcons.Image(kind, state.Ink, 48, _masterPercent, _masterMuted, showMicDot);
+            _windowIconState = state;
+        }
         _trayIconHost.UpdateState(
+            kind,
             tooltip,
             _masterPercent,
             _masterMuted,
-            IconAssets.GetAccentColor(),
+            state.Accent,
             showMicDot,
-            IconAssets.GetMicColor());
+            state.Dot,
+            state.Ink);
     }
 
     #endregion
@@ -425,7 +449,7 @@ public partial class MainWindow : Window
         if (!_isExplicitExit)
         {
             e.Cancel = true;
-            HandleExitApplication();
+            Dispatcher.BeginInvoke(HandleExitApplication);
         }
     }
 
@@ -447,7 +471,6 @@ public partial class MainWindow : Window
         _hiddenAppSessions.Clear();
         _peakBuffer.Clear();
         ActiveDevicesList.ItemsSource = null;
-        OfflineFavoritesList.ItemsSource = null;
         OtherDisabledList.ItemsSource = null;
 
         if (_trayFlyout?.IsVisible != true)
@@ -458,7 +481,7 @@ public partial class MainWindow : Window
 
     private void UpdateMainTimers()
     {
-        bool shouldRunMixerTimers = IsLoaded && IsVisible && WindowState != WindowState.Minimized && TabMixer.IsChecked == true;
+        bool shouldRunMixerTimers = IsLoaded && IsVisible && WindowState != WindowState.Minimized;
         if (shouldRunMixerTimers)
         {
             if (!_mixerTimer.IsEnabled) _mixerTimer.Start();
@@ -473,11 +496,11 @@ public partial class MainWindow : Window
 
     private void UpdateMeters()
     {
-        if (!IsVisible || WindowState == WindowState.Minimized || TabMixer.IsChecked != true || _audioManager == null)
+        if (!IsVisible || WindowState == WindowState.Minimized || _audioManager == null)
             return;
 
         // 1. Живой уровень основного выхода
-        float rawMaster = (_masterMuted || _masterPercent <= 0)
+        float rawMaster = (MasterCard.Visibility != Visibility.Visible || _masterMuted || _masterPercent <= 0)
             ? 0f
             : _audioManager.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
@@ -499,6 +522,7 @@ public partial class MainWindow : Window
                 : ThemeManager.GetBrush("CardBorderBrush");
         }
 
+        if (TabMixer.IsChecked != true) return;
         // 3. Живые уровни приложений (кэшированные метры)
         bool updateHidden = MainHiddenAppsExpander.IsExpanded && _hiddenAppSessions.Count > 0;
         if (_appSessions.Count > 0 || updateHidden)
@@ -546,6 +570,7 @@ public partial class MainWindow : Window
 
     private void ApplyUiScale(double scale, bool clampToMonitor)
     {
+        _tabBottom = null;
         scale = Math.Clamp(Math.Round(scale, 2), MinUiScale, MaxUiScale);
         _uiScale = scale;
         _settings.UiScale = scale;
@@ -555,7 +580,7 @@ public partial class MainWindow : Window
         ScaleResetBtn.Content = $"{(int)Math.Round(scale * 100)}%";
 
         double targetWidth = Math.Round(BaseInnerWidth * scale + OuterBorderMargin);
-        double targetMinHeight = Math.Round(360 * scale + OuterBorderMargin);
+        double targetMinHeight = Math.Round(150 * scale + OuterBorderMargin);
 
         if (clampToMonitor && IsLoaded)
         {
@@ -574,10 +599,7 @@ public partial class MainWindow : Window
         if (!IsLoaded)
             return;
 
-        if (TabMixer.IsChecked == true)
-            StretchForMixer();
-        else
-            StretchForDevices();
+        FitContent();
 
         if (clampToMonitor && WindowState == WindowState.Normal)
         {
@@ -602,26 +624,14 @@ public partial class MainWindow : Window
 
     private void UpdateSettingsPopupOffset()
     {
-        double scaledPopupWidth = SettingsPopupBaseWidth * _popupScale;
-        SettingsPopup.HorizontalOffset = Math.Max(4, MainCardBorder.ActualWidth - scaledPopupWidth - 4);
-        SettingsPopup.VerticalOffset = Math.Round(48 * _uiScale) + 4;
-    }
-
-    private void AutoStretchWindowHeight(double desiredWindowHeight)
-    {
-        if (_manualHeightOverride || !IsLoaded || WindowState != WindowState.Normal)
-            return;
-
-        var work = GetCurrentMonitorWorkAreaDip();
-        double maxH = Math.Max(MinHeight, work.Height - 12);
-        double minTargetH = Math.Min(maxH, Math.Round(420 * _uiScale + OuterBorderMargin));
-        double targetH = Math.Clamp(desiredWindowHeight, minTargetH, maxH);
-
-        if (Math.Abs(Height - targetH) > 6)
-            Height = targetH;
-
-        if (Top + Height > work.Bottom - 4)
-            Top = Math.Max(work.Top + 4, work.Bottom - Height - 4);
+        var target = (FrameworkElement)SettingsPopup.PlacementTarget;
+        bool tray = target != TopBarBorder;
+        SettingsPopup.Placement = tray || _settings.ReverseOrder ? PlacementMode.Top : PlacementMode.Bottom;
+        SettingsPopup.HorizontalOffset = Math.Max(0, target.ActualWidth * _uiScale - SettingsPopupBaseWidth * _popupScale - 4);
+        SettingsPopup.VerticalOffset = 0;
+        double height = tray && Window.GetWindow(target) is TrayFlyoutWindow flyout
+            ? flyout.MonitorHeight : GetCurrentMonitorWorkAreaDip().Height;
+        SettingsScroll.MaxHeight = Math.Max(120, (height * .78 - 32) / _popupScale);
     }
 
     private Rect GetCurrentMonitorWorkAreaDip()
@@ -648,6 +658,7 @@ public partial class MainWindow : Window
 
     private void BottomResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
+        _tabBottom = null;
         _manualHeightOverride = true;
         var work = GetCurrentMonitorWorkAreaDip();
         double maxH = Math.Max(MinHeight, work.Height - 12);
@@ -658,7 +669,7 @@ public partial class MainWindow : Window
 
     #region Navigation, Refresh, Theme & Language
 
-    private void ApplyTabSelection(string? tabKey)
+    internal void ApplyTabSelection(string? tabKey)
     {
         switch (tabKey)
         {
@@ -682,10 +693,13 @@ public partial class MainWindow : Window
                 DevicesView.Visibility = Visibility.Collapsed;
                 break;
         }
+        if (TabMixer.IsChecked != true) DisabledExpander.IsExpanded = false;
+        ApplyOrder();
     }
 
     private void SyncSettingsControls()
     {
+        SyncIconChoices();
         ThemeAutoBtn.IsChecked = _settings.Theme == "Auto";
         ThemeDynamicBtn.IsChecked = _settings.Theme == "Dynamic";
         ThemeDarkBtn.IsChecked = _settings.Theme == "Dark";
@@ -695,24 +709,49 @@ public partial class MainWindow : Window
         LangRuBtn.IsChecked = !string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
         LangEnBtn.IsChecked = string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
 
+        ReverseOrderCheck.IsChecked = _settings.ReverseOrder;
+        DeviceMenuCheck.IsChecked = _settings.DeviceMenu;
         AlwaysOnTopCheck.IsChecked = _settings.AlwaysOnTop;
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
         AutostartCheck.IsEnabled = StartupManager.CanRegister;
         AutostartCheck.IsChecked = StartupManager.IsEnabled();
     }
 
+    private void SyncIconChoices()
+    {
+        Color ink = ((SolidColorBrush)ThemeManager.GetBrush("TextPrimaryBrush")).Color;
+        foreach (RadioButton option in IconChoices.Children)
+        {
+            var kind = IconPixels.Parse((string)option.Tag);
+            ((Image)option.Content).Source = AppIcons.Image(kind, ink, preview: true);
+            option.IsChecked = kind == SelectedIcon;
+            if (option.IsChecked == true) ShowIconLabel(option);
+        }
+    }
+
+    private void ShowIconLabel(RadioButton option) =>
+        IconSelectionLabel.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("ToolTip") { Source = option });
+
+    private void Icon_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || sender is not RadioButton { Tag: string key } option) return;
+        _settings.IconStyle = IconPixels.Parse(key).ToString();
+        ShowIconLabel(option);
+        UpdateTrayVisualsFromCached();
+        SettingsStore.Save(_settings);
+    }
+
     private void OnThemeChanged()
     {
+        if (SettingsPopup.IsOpen) SyncIconChoices();
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
         for (int i = 0; i < _hiddenAppSessions.Count; i++)
             _hiddenAppSessions[i].NotifyThemeOrLanguageChanged();
 
-        UpdateTrayVisuals();
-
-        if (IsVisible && TabMixer.IsChecked == true && WindowState != WindowState.Minimized)
-            RefreshMixer();
-
+        UpdateTrayVisualsFromCached();
+        ApplyMasterVisuals(_masterPercent, _masterMuted);
+        ApplyMicVisuals(_micPercent, _micMuted);
         _trayFlyout?.RefreshIfVisible(_uiScale);
     }
 
@@ -736,44 +775,35 @@ public partial class MainWindow : Window
 
         _manualHeightOverride = false;
 
-        if (TabMixer.IsChecked == true)
+        // Capture the actual on-screen bottom, even for a window initially centered by Windows.
+        _tabBottom = null;
+        if (_settings.ReverseOrder && WindowState == WindowState.Normal)
         {
-            _settings.LastTab = "Mixer";
-            MixerView.Visibility = Visibility.Visible;
-            DevicesView.Visibility = Visibility.Collapsed;
-        }
-        else if (TabInput.IsChecked == true)
-        {
-            _settings.LastTab = "Input";
-            _currentDeviceFlow = EDataFlow.eCapture;
-            MixerView.Visibility = Visibility.Collapsed;
-            DevicesView.Visibility = Visibility.Visible;
-            DisabledExpander.IsExpanded = false;
-        }
-        else
-        {
-            _settings.LastTab = "Output";
-            _currentDeviceFlow = EDataFlow.eRender;
-            MixerView.Visibility = Visibility.Collapsed;
-            DevicesView.Visibility = Visibility.Visible;
-            DisabledExpander.IsExpanded = false;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out var bounds))
+                _tabBottom = bounds.Bottom / VisualTreeHelper.GetDpi(this).DpiScaleY;
+            else if (double.IsFinite(Top)) _tabBottom = Top + ActualHeight;
         }
 
+        _settings.LastTab = sender == TabInput ? "Input" : sender == TabOutput ? "Output" : "Mixer";
+        ApplyTabSelection(_settings.LastTab);
+        (TabMixer.IsChecked == true ? AppScroll : DeviceScroll).ScrollToTop();
         SettingsStore.Save(_settings);
         UpdateMainTimers();
         RefreshCurrentView();
+        QueueFit();
     }
 
     private void DisabledExpander_Changed(object sender, RoutedEventArgs e)
     {
         if (IsLoaded && TabMixer.IsChecked != true)
-            StretchForDevices();
+            QueueFit();
     }
 
     private void MainHiddenAppsExpander_Changed(object sender, RoutedEventArgs e)
     {
         if (IsLoaded && TabMixer.IsChecked == true)
-            StretchForMixer();
+            QueueFit();
     }
 
     private void RefreshCurrentView()
@@ -790,50 +820,72 @@ public partial class MainWindow : Window
     {
         if (_audioManager == null) return;
 
+        RefreshMixer();
         var order = _currentDeviceFlow == EDataFlow.eCapture ? _settings.CaptureOrder : _settings.RenderOrder;
         var groups = _audioManager.GetDeviceGroups(_currentDeviceFlow, _settings.Favorites, order);
 
         ActiveDevicesList.ItemsSource = groups.Active;
         NoActiveDevicesText.Visibility = groups.Active.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        OfflineFavoritesList.ItemsSource = groups.OfflineFavorites;
-        OfflineFavoritesSection.Visibility = groups.OfflineFavorites.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        OtherDisabledList.ItemsSource = groups.OtherDisabled;
-        DisabledExpander.Visibility = groups.OtherDisabled.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DisabledHeaderText.Text = Loc.Instance.FormatDisabledHeader(groups.OtherDisabled.Count);
+        OtherDisabledList.ItemsSource = groups.Disabled;
+        DisabledExpander.Visibility = groups.Disabled.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DisabledHeaderText.Text = Loc.Instance.FormatDisabledHeader(groups.Disabled.Count);
 
-        StretchForDevices();
+        FitContent();
+        QueueFit();
     }
 
-    private void StretchForDevices()
+    private bool _fitQueued;
+
+    private void ListSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        int activeCount = ActiveDevicesList.Items.Count;
-        int favCount = OfflineFavoritesList.Items.Count;
-        int disabledCount = DisabledExpander.IsExpanded ? OtherDisabledList.Items.Count : 0;
-
-        double baseInnerHeight = 100
-                                 + activeCount * 56
-                                 + (favCount > 0 ? 32 + favCount * 50 : 0)
-                                 + (DisabledExpander.Visibility == Visibility.Visible ? 38 + disabledCount * 50 : 0);
-
-        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterBorderMargin));
+        if (e.HeightChanged) QueueFit();
     }
 
-    private void StretchForMixer()
+    // ItemsControl builds its containers and expands templates during layout.
+    // Merge requests and always measure whichever tab is current when it finishes.
+    private void QueueFit()
     {
-        double micBlockH = MainMicSection.Visibility == Visibility.Visible ? 84 : 0;
-        double hiddenHeaderH = MainHiddenAppsExpander.Visibility == Visibility.Visible ? 34 : 0;
-        int hiddenExpanded = MainHiddenAppsExpander.IsExpanded ? _hiddenAppSessions.Count : 0;
-        double appsH = _appSessions.Count > 0 ? _appSessions.Count * 63 : (hiddenHeaderH > 0 ? 4 : 46);
+        if (_fitQueued || !IsVisible || _manualHeightOverride) return;
+        _fitQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _fitQueued = false;
+            FitContent();
+        });
+    }
 
-        double baseInnerHeight = 175 + micBlockH + appsH + hiddenHeaderH + hiddenExpanded * 60;
-        AutoStretchWindowHeight(Math.Round(baseInnerHeight * _uiScale + OuterBorderMargin));
+    internal double MeasureTabHeight(double limit)
+    {
+        bool mixer = MixerView.Visibility == Visibility.Visible;
+        return ContentHeight.Measure(MainCardBorder, AudioBody, mixer ? AppStack : DeviceStack,
+            mixer ? AppsHeading : null, MasterCard, MainMicSection, Width, _uiScale, MinHeight, limit,
+            barHeight: RootContentGrid.RowDefinitions[Grid.GetRow(TopBarBorder)].Height.Value,
+            deviceHeight: mixer ? null : ContentHeight.Devices(ActiveDevicesList, OtherDisabledList,
+                DisabledExpander, NoActiveDevicesText));
+    }
+
+    private void FitContent()
+    {
+        if (_manualHeightOverride || !IsLoaded || !IsVisible || WindowState != WindowState.Normal) return;
+        var work = GetCurrentMonitorWorkAreaDip();
+        double target = MeasureTabHeight(work.Height - 8);
+        // Keep height and position on the same pixel grid at 125% and 150% DPI.
+        if (_settings.ReverseOrder && _tabBottom.HasValue)
+        {
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
+            target = Math.Ceiling(target * scale) / scale;
+        }
+        var placement = LayoutOrder.Place(Top, _settings.ReverseOrder ? _tabBottom : null,
+            target, MinHeight, work.Top, work.Bottom);
+        if (!double.IsFinite(Top) || Math.Abs(Top - placement.Top) > .01) Top = placement.Top;
+        if (Math.Abs(Height - placement.Height) > .01) Height = placement.Height;
     }
 
     private void RefreshMixer()
     {
-        if (_audioManager == null) return;
+        if (_audioManager == null || VolumeBusy) return;
 
         _isUpdatingUi = true;
         try
@@ -846,6 +898,8 @@ public partial class MainWindow : Window
             _masterDeviceTitle = master.DeviceTitle;
 
             MasterDeviceName.Text = master.DeviceTitle;
+            MasterCard.Visibility = TabInput.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+            MasterCard.IsEnabled = master.HasDevice;
             MasterSlider.Value = master.VolumePercent;
             ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
 
@@ -856,7 +910,15 @@ public partial class MainWindow : Window
             _micPercent = mic.VolumePercent;
             _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
             _micDeviceTitle = mic.HasDevice ? mic.DeviceTitle : string.Empty;
-            MainMicSection.Visibility = mic.HasDevice ? Visibility.Visible : Visibility.Collapsed;
+            MainMicSection.Visibility = TabInput.IsChecked == true || (TabMixer.IsChecked == true && mic.HasDevice)
+                ? Visibility.Visible : Visibility.Collapsed;
+            MainMicCard.IsEnabled = mic.HasDevice;
+            if (!mic.HasDevice)
+            {
+                MainMicDeviceName.Text = Loc.Instance.NoActiveMicShort;
+                MainMicSlider.Value = 0;
+                ApplyMicVisuals(0, true);
+            }
             if (mic.HasDevice)
             {
                 MainMicDeviceName.Text = mic.DeviceTitle;
@@ -865,6 +927,8 @@ public partial class MainWindow : Window
             }
 
             UpdateTrayVisualsFromCached();
+
+            if (TabMixer.IsChecked != true) return;
 
             // 3. Приложения (видимые + скрытые)
             var activeOutputs = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
@@ -886,7 +950,7 @@ public partial class MainWindow : Window
                 : Visibility.Collapsed;
             MainHiddenAppsHeaderText.Text = Loc.Instance.FormatHiddenAppsHeader(_hiddenAppSessions.Count);
 
-            StretchForMixer();
+            FitContent();
         }
         finally
         {
@@ -959,25 +1023,33 @@ public partial class MainWindow : Window
 
     #region Settings Popup, Scale Slider (deferred), Theme, Language, AlwaysOnTop, Tray & Autostart
 
-    private void GeneralSettings_Click(object sender, RoutedEventArgs e)
+    private void GeneralSettings_Click(object sender, RoutedEventArgs e) => OpenSettings(TopBarBorder);
+
+    internal void CloseTraySettings()
+    {
+        if (SettingsPopup.PlacementTarget != TopBarBorder) SettingsPopup.IsOpen = false;
+    }
+
+    internal void OpenSettings(FrameworkElement target)
     {
         if ((DateTime.UtcNow - _settingsPopupClosedAt).TotalMilliseconds < 200)
             return;
 
+        SettingsPopup.PlacementTarget = target;
         _isUpdatingUi = true;
         SyncSettingsControls();
         _isUpdatingUi = false;
 
         ApplySettingsPopupScale();
         UpdateSettingsPopupOffset();
+        SettingsScroll.ScrollToTop();
         SettingsPopup.IsOpen = true;
     }
 
     private void SettingsPopup_Closed(object? sender, EventArgs e)
     {
         _settingsPopupClosedAt = DateTime.UtcNow;
-        if (_pendingPopupScaleUpdate)
-            ApplySettingsPopupScale();
+        CommitDeferredPopupScale();
 
         SaveWindowPosition();
         SettingsStore.Save(_settings);
@@ -990,30 +1062,26 @@ public partial class MainWindow : Window
         _manualHeightOverride = false;
         ApplyUiScale(e.NewValue / 100.0, clampToMonitor: true);
 
-        if (Mouse.LeftButton == MouseButtonState.Pressed)
+        if (ScaleSlider.IsMouseCaptured)
         {
             _pendingPopupScaleUpdate = true;
         }
         else
         {
-            ApplySettingsPopupScale();
             _trayFlyout?.RefreshIfVisible(_uiScale);
+            ApplySettingsPopupScale();
             SettingsStore.Save(_settings);
         }
     }
 
-    private void ScaleSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
-        CommitDeferredPopupScale();
-
-    private void ScaleSlider_DragCompleted(object sender, DragCompletedEventArgs e) =>
-        CommitDeferredPopupScale();
+    private void ScaleSlider_DragFinished(object? sender, EventArgs e) => CommitDeferredPopupScale();
 
     private void CommitDeferredPopupScale()
     {
         if (!_pendingPopupScaleUpdate) return;
 
-        ApplySettingsPopupScale();
         _trayFlyout?.RefreshIfVisible(_uiScale);
+        ApplySettingsPopupScale();
         SaveWindowPosition();
         SettingsStore.Save(_settings);
     }
@@ -1026,13 +1094,58 @@ public partial class MainWindow : Window
         _isUpdatingUi = false;
 
         ApplyUiScale(1.0, clampToMonitor: true);
-        ApplySettingsPopupScale();
         _trayFlyout?.RefreshIfVisible(_uiScale);
+        ApplySettingsPopupScale();
         SaveWindowPosition();
         SettingsStore.Save(_settings);
     }
 
     private void TestSound_Click(object sender, RoutedEventArgs e) => AudioManager.PlayTestSound();
+
+    private void LayoutSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || !IsInitialized) return;
+        _settings.DeviceMenu = DeviceMenuCheck.IsChecked == true;
+        _settings.ReverseOrder = ReverseOrderCheck.IsChecked == true;
+        SettingsStore.Save(_settings);
+        if (sender != ReverseOrderCheck) return;
+        _tabBottom = null;
+        ApplyOrder();
+        FitContent();
+        UpdateSettingsPopupOffset();
+    }
+
+    private void ApplyOrder()
+    {
+        bool reverse = _settings.ReverseOrder;
+        var order = LayoutOrder.For(reverse, TabInput.IsChecked == true);
+        Grid.SetRow(TopBarBorder, order.Bar);
+        Grid.SetRow(AudioBody, 1 - order.Bar);
+        RootContentGrid.RowDefinitions[order.Bar].Height = new GridLength(48);
+        RootContentGrid.RowDefinitions[1 - order.Bar].Height = new GridLength(1, GridUnitType.Star);
+        TopBarBorder.CornerRadius = reverse ? new(0, 0, 14, 14) : new(14, 14, 0, 0);
+        TopBarBorder.BorderThickness = reverse ? new(0, 1, 0, 0) : new(0, 0, 0, 1);
+        Grid.SetRow(MasterCard, order.Speaker);
+        Grid.SetRow(MainMicSection, order.Microphone);
+        MasterCard.Visibility = TabInput.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+        MainMicSection.Visibility = TabInput.IsChecked == true || (TabMixer.IsChecked == true && _micHasDevice)
+            ? Visibility.Visible : Visibility.Collapsed;
+        MainMicHeading.Visibility = TabMixer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        // The last list item already includes its own bottom spacing.
+        MasterCard.Margin = new Thickness(0, 0, 0, order.Speaker == 0 ? 6 : 0);
+        MainMicSection.Margin = new Thickness(0, 0, 0, order.Microphone == 0 ? 6 : 0);
+        MoveSection(AppStack, MainHiddenAppsExpander, reverse);
+        MoveSection(DeviceStack, DisabledExpander, reverse);
+    }
+
+    private static void MoveSection(StackPanel stack, Expander section, bool first)
+    {
+        int index = first ? 0 : stack.Children.Count - 1;
+        if (stack.Children.IndexOf(section) == index) return;
+        stack.Children.Remove(section);
+        stack.Children.Insert(index, section);
+        section.Margin = first ? new Thickness(0, 0, 0, 5) : new Thickness(0, 5, 0, 0);
+    }
 
     private void Theme_Checked(object sender, RoutedEventArgs e)
     {
@@ -1085,7 +1198,9 @@ public partial class MainWindow : Window
     private void OpenClassicSounds_Click(object sender, RoutedEventArgs e)
     {
         SettingsPopup.IsOpen = false;
-        int tabIndex = TabInput.IsChecked == true ? 1 : 0;
+        bool inputs = SettingsPopup.PlacementTarget == TopBarBorder
+            ? TabInput.IsChecked == true : _trayFlyout?.LastMode == TrayFlyoutMode.Microphones;
+        int tabIndex = inputs ? 1 : 0;
         OpenClassicSoundPanel(tabIndex);
     }
 
@@ -1121,7 +1236,10 @@ public partial class MainWindow : Window
             return;
 
         bool nextState = !currentlyEnabled;
-        int hr = await _audioManager.SetLoudnessEqualizationAsync(deviceId, nextState);
+        int hr;
+        try { hr = await _audioManager.SetLoudnessEqualizationAsync(deviceId, nextState); }
+        catch (COMException ex) { hr = ex.ErrorCode; }
+        if (_isExplicitExit || _audioManager == null) return;
         if (hr == AudioManager.E_ACCESSDENIED)
         {
             RestartElevatedForAction("loudness", deviceId, nextState ? "1" : "0");
@@ -1269,6 +1387,18 @@ public partial class MainWindow : Window
         SettingsStore.Save(_settings);
         if (IsVisible && WindowState != WindowState.Minimized && TabMixer.IsChecked == true)
             RefreshMixer();
+    }
+
+    private void DeviceSettings_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!_settings.DeviceMenu) return;
+        if (sender is not FrameworkElement card) return;
+        string? id = card == MasterCard ? _masterDeviceId
+            : card == MainMicCard ? _micDeviceId : (card.DataContext as AudioDeviceInfo)?.Id;
+        if (!AudioManager.IsValidEndpointId(id)) return;
+        e.Handled = true;
+        var menu = DeviceSettingsMenu.Create(card, id!, _uiScale);
+        menu.IsOpen = true;
     }
 
     private void Device_Click(object sender, RoutedEventArgs e)
@@ -1443,7 +1573,7 @@ public partial class MainWindow : Window
             };
             psi.ArgumentList.Add("shell32.dll,Control_RunDLL");
             psi.ArgumentList.Add($"mmsys.cpl,,{safeTab}");
-            Process.Start(psi);
+            using var panel = Process.Start(psi);
         }
         catch { }
     }
@@ -1452,7 +1582,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            Process.Start(new ProcessStartInfo
+            using var settings = Process.Start(new ProcessStartInfo
             {
                 FileName = "ms-settings:sound",
                 UseShellExecute = true
@@ -1517,8 +1647,8 @@ public partial class MainWindow : Window
         int percent = (int)Math.Round(e.NewValue);
         _masterPercent = percent;
         ApplyMasterVisuals(percent, _masterMuted);
-        _audioManager.SetMasterVolume(percent);
-        UpdateTrayVisualsFromCached();
+        _audioManager.QueueEndpointVolume(_masterDeviceId, percent);
+        ScheduleSystemAudioRefresh();
     }
 
     private void MasterMute_Click(object sender, RoutedEventArgs e)
@@ -1535,8 +1665,8 @@ public partial class MainWindow : Window
         int percent = (int)Math.Round(e.NewValue);
         _micPercent = percent;
         ApplyMicVisuals(percent, _micMuted);
-        _audioManager.SetCaptureVolume(_micDeviceId, percent);
-        UpdateTrayVisualsFromCached();
+        _audioManager.QueueEndpointVolume(_micDeviceId, percent);
+        ScheduleSystemAudioRefresh();
     }
 
     private void MainMicMute_Click(object sender, RoutedEventArgs e)
@@ -1549,7 +1679,8 @@ public partial class MainWindow : Window
     private void OnAppVolumeChangedByUser(AppSessionVm vm, int percent)
     {
         if (_isUpdatingUi || _audioManager == null) return;
-        _audioManager.SetAppVolume(vm.ProcessId, vm.IsSystemSounds, percent);
+        _audioManager.QueueSessionVolume(vm.ProcessId, vm.IsSystemSounds, percent);
+        ScheduleSystemAudioRefresh();
     }
 
     private void AppMute_Click(object sender, RoutedEventArgs e)
@@ -1636,6 +1767,7 @@ public partial class MainWindow : Window
         if (e.ButtonState == MouseButtonState.Pressed)
         {
             SettingsPopup.IsOpen = false;
+            _tabBottom = null;
             DragMove();
             SaveWindowPosition();
             SettingsStore.Save(_settings);
@@ -1683,12 +1815,6 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
 
     #endregion
 }

@@ -13,7 +13,8 @@ namespace AudioSwitch;
 public enum TrayFlyoutMode
 {
     Mixer,
-    Audio
+    Audio,
+    Microphones
 }
 
 public partial class TrayFlyoutWindow : Window
@@ -50,6 +51,7 @@ public partial class TrayFlyoutWindow : Window
     private AppSessionVm? _dragApp;
 
     public DateTime LastDeactivatedAt { get; private set; } = DateTime.MinValue;
+    internal double MonitorHeight { get; private set; } = SystemParameters.WorkArea.Height;
     public TrayFlyoutMode LastMode => _mode;
 
     public TrayFlyoutWindow(MainWindow controller)
@@ -62,54 +64,82 @@ public partial class TrayFlyoutWindow : Window
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _refreshTimer.Tick += (_, _) =>
         {
-            if (IsVisible && _mode == TrayFlyoutMode.Mixer && Mouse.LeftButton != MouseButtonState.Pressed && !_isContextMenuOpen)
-                RefreshContent(reposition: false);
+            if (!IsVisible || Mouse.LeftButton == MouseButtonState.Pressed || _isContextMenuOpen || _controller.VolumeBusy) return;
+            if (_mode == TrayFlyoutMode.Mixer) RefreshContent(reposition: false);
+            else if (_controller.AudioManagerInstance is { } audio) RefreshMixer(audio);
         };
 
         _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         _meterTimer.Tick += (_, _) => UpdateMeters();
     }
 
+    private EDataFlow DeviceFlow => _mode == TrayFlyoutMode.Microphones
+        ? EDataFlow.eCapture : EDataFlow.eRender;
+
+    private void TrayTab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsVisible || sender is not RadioButton { Tag: string key }
+            || !Enum.TryParse<TrayFlyoutMode>(key, out var mode) || mode == _mode) return;
+        OpenFlyout(mode, _uiScale, _lastAnchorRect);
+    }
+
     public void OpenFlyout(TrayFlyoutMode mode, double scale, TrayIconHost.RECT? iconRect)
     {
         _mode = mode;
+        DeviceScroll.ScrollToTop();
+        TrayAppsScroll.ScrollToTop();
+        var tab = mode switch
+        {
+            TrayFlyoutMode.Mixer => NavMixer,
+            TrayFlyoutMode.Microphones => NavMicrophones,
+            _ => NavAudio
+        };
+        tab.IsChecked = true;
+        _dragDevice = null;
+        _dragApp = null;
         _uiScale = scale;
         _lastAnchorRect = iconRect;
 
         FlyoutScaleTransform.ScaleX = scale;
         FlyoutScaleTransform.ScaleY = scale;
 
-        MixerModeGrid.Visibility = mode == TrayFlyoutMode.Mixer ? Visibility.Visible : Visibility.Collapsed;
-        AudioModeGrid.Visibility = mode == TrayFlyoutMode.Audio ? Visibility.Visible : Visibility.Collapsed;
-        if (mode == TrayFlyoutMode.Audio)
-            TrayDisabledExpander.IsExpanded = false;
-        else
-            TrayHiddenAppsExpander.IsExpanded = false;
+        ApplyTabLayout(mode);
 
         RefreshContent(reposition: true);
 
         Show();
         PositionNearTray(_lastAnchorRect);
+        QueueResize();
         Activate();
 
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
             SetForegroundWindow(hwnd);
 
-        if (mode == TrayFlyoutMode.Mixer)
-        {
-            _refreshTimer.Start();
-            _meterTimer.Start();
-        }
+        _refreshTimer.Start();
+        _meterTimer.Start();
+    }
+
+    internal void ApplyTabLayout(TrayFlyoutMode mode)
+    {
+        bool mixer = mode == TrayFlyoutMode.Mixer;
+        bool inputs = mode == TrayFlyoutMode.Microphones;
+        TrayAppsPanel.Visibility = TrayAppsHeading.Visibility = TrayMicHeading.Visibility =
+            mixer ? Visibility.Visible : Visibility.Collapsed;
+        DeviceScroll.Visibility = mixer ? Visibility.Collapsed : Visibility.Visible;
+        TrayMasterCard.Visibility = inputs ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetRow(TrayMicSection, inputs ? 3 : 0);
+        TrayMicSection.Margin = new Thickness(0, 0, 0, mixer ? 6 : 0);
+        TrayMicSection.Visibility = inputs || mixer ? Visibility.Visible : Visibility.Collapsed;
+        if (mode != TrayFlyoutMode.Mixer)
+            TrayDisabledExpander.IsExpanded = false;
         else
-        {
-            _refreshTimer.Stop();
-            _meterTimer.Stop();
-        }
+            TrayHiddenAppsExpander.IsExpanded = false;
     }
 
     public void HideFlyout()
     {
+        _controller.CloseTraySettings();
         _refreshTimer.Stop();
         _meterTimer.Stop();
         _dragDevice = null;
@@ -127,7 +157,6 @@ public partial class TrayFlyoutWindow : Window
         _hiddenApps.Clear();
         _peakBuffer.Clear();
         TrayActiveDevicesList.ItemsSource = null;
-        TrayOfflineFavoritesList.ItemsSource = null;
         TrayOtherDisabledList.ItemsSource = null;
 
         if (wasVisible)
@@ -155,23 +184,22 @@ public partial class TrayFlyoutWindow : Window
         var audio = _controller.AudioManagerInstance;
         if (audio == null) return;
 
-        if (_mode == TrayFlyoutMode.Mixer)
-            RefreshMixer(audio);
-        else
+        RefreshMixer(audio);
+        if (_mode != TrayFlyoutMode.Mixer)
             RefreshAudioDevices(audio);
 
-        if (reposition)
+        if (reposition || (IsVisible && _lastAnchorRect.HasValue && !_isDraggingItem && !_controller.VolumeBusy))
             PositionNearTray(_lastAnchorRect);
     }
 
     private void UpdateMeters()
     {
         var audio = _controller.AudioManagerInstance;
-        if (!IsVisible || _mode != TrayFlyoutMode.Mixer || audio == null)
+        if (!IsVisible || audio == null)
             return;
 
         // 1. Живой уровень микрофона
-        if (TrayMicSection.Visibility == Visibility.Visible)
+        if (TrayMicSection.Visibility == Visibility.Visible && _micDeviceId != null)
         {
             float rawMic = (_micMuted || _micPercent <= 0)
                 ? 0f
@@ -184,7 +212,8 @@ public partial class TrayFlyoutWindow : Window
         }
 
         // 2. Живой уровень общего вывода
-        float rawMaster = (_masterMuted || _masterPercent <= 0)
+        if (_mode == TrayFlyoutMode.Microphones) return;
+        float rawMaster = (_masterDeviceId == null || _masterMuted || _masterPercent <= 0)
             ? 0f
             : audio.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
@@ -194,6 +223,7 @@ public partial class TrayFlyoutWindow : Window
             : ThemeManager.GetBrush("CardBorderBrush");
 
         // 3. Живые уровни приложений (кэшированные метры без пересоздания COM)
+        if (_mode != TrayFlyoutMode.Mixer) return;
         bool updateHidden = TrayHiddenAppsExpander.IsExpanded && _hiddenApps.Count > 0;
         if (_apps.Count > 0 || updateHidden)
         {
@@ -229,33 +259,52 @@ public partial class TrayFlyoutWindow : Window
 
     private void RefreshMixer(AudioManager audio)
     {
+        if (_controller.VolumeBusy) return;
         _isUpdatingUi = true;
         try
         {
-            // 1. Активный микрофон
-            var mic = audio.GetDefaultCaptureVolume();
-            _micMuted = mic.IsMuted;
-            _micPercent = mic.VolumePercent;
-            _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
-            TrayMicSection.Visibility = mic.HasDevice ? Visibility.Visible : Visibility.Collapsed;
-            if (mic.HasDevice)
+            if (_mode != TrayFlyoutMode.Audio)
             {
-                TrayMicDeviceName.Text = mic.DeviceTitle;
-                TrayMicSlider.Value = mic.VolumePercent;
-                ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
+                // 1. Активный микрофон
+                var mic = audio.GetDefaultCaptureVolume();
+                _micMuted = mic.IsMuted;
+                _micPercent = mic.VolumePercent;
+                _micDeviceId = mic.HasDevice ? mic.DeviceId : null;
+                TrayMicSection.Visibility = _mode == TrayFlyoutMode.Microphones || (_mode == TrayFlyoutMode.Mixer && mic.HasDevice)
+                    ? Visibility.Visible : Visibility.Collapsed;
+                TrayMicCard.IsEnabled = mic.HasDevice;
+                if (!mic.HasDevice)
+                {
+                    TrayMicMeterTransform.ScaleX = _micPeak = 0;
+                    TrayMicCard.BorderBrush = ThemeManager.GetBrush("CardBorderBrush");
+                    TrayMicDeviceName.Text = Loc.Instance.NoActiveMicShort;
+                    TrayMicSlider.Value = 0;
+                    ApplyMicVisuals(0, true);
+                }
+                else
+                {
+                    TrayMicDeviceName.Text = mic.DeviceTitle;
+                    TrayMicSlider.Value = mic.VolumePercent;
+                    ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
+                }
+            }
+            if (_mode != TrayFlyoutMode.Microphones)
+            {
+                // 2. Общая громкость + выравнивание громкости
+                var master = audio.GetMasterVolume(includeLoudness: true);
+                _masterMuted = master.IsMuted;
+                _masterPercent = master.VolumePercent;
+                _masterDeviceId = master.HasDevice ? master.DeviceId : null;
+                _masterLoudnessOn = master.IsLoudnessEqEnabled;
+
+                TrayMasterDeviceName.Text = master.DeviceTitle;
+                TrayMasterCard.IsEnabled = master.HasDevice;
+                TrayMasterSlider.Value = master.VolumePercent;
+                ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
+                UpdateMasterLoudnessVisual(master.HasDevice, master.IsLoudnessEqEnabled);
             }
 
-            // 2. Общая громкость + выравнивание громкости
-            var master = audio.GetMasterVolume(includeLoudness: true);
-            _masterMuted = master.IsMuted;
-            _masterPercent = master.VolumePercent;
-            _masterDeviceId = master.HasDevice ? master.DeviceId : null;
-            _masterLoudnessOn = master.IsLoudnessEqEnabled;
-
-            TrayMasterDeviceName.Text = master.DeviceTitle;
-            TrayMasterSlider.Value = master.VolumePercent;
-            ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
-            UpdateMasterLoudnessVisual(master.HasDevice, master.IsLoudnessEqEnabled);
+            if (_mode != TrayFlyoutMode.Mixer) return;
 
             // 3. Приложения (видимые + скрытые)
             var settings = _controller.Settings;
@@ -362,19 +411,27 @@ public partial class TrayFlyoutWindow : Window
     private void RefreshAudioDevices(AudioManager audio)
     {
         var groups = audio.GetDeviceGroups(
-            EDataFlow.eRender,
+            DeviceFlow,
             _controller.Settings.Favorites,
-            _controller.Settings.RenderOrder);
+            DeviceFlow == EDataFlow.eCapture ? _controller.Settings.CaptureOrder : _controller.Settings.RenderOrder);
 
         TrayActiveDevicesList.ItemsSource = groups.Active;
         TrayNoActiveDevicesText.Visibility = groups.Active.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        TrayOfflineFavoritesList.ItemsSource = groups.OfflineFavorites;
-        TrayOfflineFavoritesSection.Visibility = groups.OfflineFavorites.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        TrayOtherDisabledList.ItemsSource = groups.OtherDisabled;
-        TrayDisabledExpander.Visibility = groups.OtherDisabled.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TrayDisabledHeaderText.Text = Loc.Instance.FormatDisabledHeader(groups.OtherDisabled.Count);
+        TrayOtherDisabledList.ItemsSource = groups.Disabled;
+        TrayDisabledExpander.Visibility = groups.Disabled.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TrayDisabledHeaderText.Text = Loc.Instance.FormatDisabledHeader(groups.Disabled.Count);
+    }
+
+    internal double MeasureTabHeight(double width, double limit)
+    {
+        bool mixer = TrayAppsPanel.Visibility == Visibility.Visible;
+        return ContentHeight.Measure((Border)Content, TrayBody, mixer ? TrayAppStack : TrayDeviceStack,
+            mixer ? TrayAppsHeading : null, TrayMasterCard, TrayMicSection,
+            width, _uiScale, 0, limit, footer: TrayFooter,
+            deviceHeight: mixer ? null : ContentHeight.Devices(TrayActiveDevicesList, TrayOtherDisabledList,
+                TrayDisabledExpander, TrayNoActiveDevicesText));
     }
 
     private void PositionNearTray(TrayIconHost.RECT? iconRect)
@@ -402,31 +459,8 @@ public partial class TrayFlyoutWindow : Window
         double targetW = Math.Min(Math.Round(BaseInnerWidth * _uiScale + OuterBorderMargin), Math.Max(300, workDip.Width - 16));
         double maxH = Math.Max(260, workDip.Height - 16);
 
-        double baseInnerH;
-        if (_mode == TrayFlyoutMode.Mixer)
-        {
-            int visibleApps = _apps.Count;
-            int hiddenExpanded = TrayHiddenAppsExpander.IsExpanded ? _hiddenApps.Count : 0;
-            double micBlockH = TrayMicSection.Visibility == Visibility.Visible ? 84 : 0;
-            double hiddenHeaderH = TrayHiddenAppsExpander.Visibility == Visibility.Visible ? 34 : 0;
-            double appsH = visibleApps > 0 ? visibleApps * 62 : (hiddenHeaderH > 0 ? 4 : 46);
-
-            baseInnerH = 166 + micBlockH + appsH + hiddenHeaderH + hiddenExpanded * 60;
-        }
-        else
-        {
-            int activeCount = TrayActiveDevicesList.Items.Count;
-            int favCount = TrayOfflineFavoritesList.Items.Count;
-            int disabledCount = TrayDisabledExpander.IsExpanded ? TrayOtherDisabledList.Items.Count : 0;
-
-            baseInnerH = 74
-                         + Math.Max(1, activeCount) * 56
-                         + (favCount > 0 ? 30 + favCount * 50 : 0)
-                         + (TrayDisabledExpander.Visibility == Visibility.Visible ? 36 + disabledCount * 50 : 0);
-        }
-
-        double minH = Math.Min(maxH, Math.Round(210 * _uiScale + OuterBorderMargin));
-        double targetH = Math.Clamp(Math.Round(baseInnerH * _uiScale + OuterBorderMargin), minH, maxH);
+        MonitorHeight = workDip.Height;
+        double targetH = MeasureTabHeight(targetW, maxH);
 
         Width = targetW;
         Height = targetH;
@@ -482,15 +516,35 @@ public partial class TrayFlyoutWindow : Window
 
     private void TrayDisabledExpander_Changed(object sender, RoutedEventArgs e)
     {
-        if (IsVisible && _mode == TrayFlyoutMode.Audio)
-            PositionNearTray(_lastAnchorRect);
+        if (IsVisible && _mode != TrayFlyoutMode.Mixer)
+            QueueResize();
     }
 
     private void TrayHiddenAppsExpander_Changed(object sender, RoutedEventArgs e)
     {
         if (IsVisible && _mode == TrayFlyoutMode.Mixer)
-            PositionNearTray(_lastAnchorRect);
+            QueueResize();
     }
+
+    private bool _resizeQueued;
+
+    private void ListSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.HeightChanged) QueueResize();
+    }
+
+    private void QueueResize()
+    {
+        if (_resizeQueued || !IsVisible) return;
+        _resizeQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _resizeQueued = false;
+            if (IsVisible) PositionNearTray(_lastAnchorRect);
+        });
+    }
+
+    private void TraySettings_Click(object sender, RoutedEventArgs e) => _controller.OpenSettings(TrayFooter);
 
     private void OpenMainWindow_Click(object sender, RoutedEventArgs e)
     {
@@ -516,8 +570,8 @@ public partial class TrayFlyoutWindow : Window
         int percent = (int)Math.Round(e.NewValue);
         _micPercent = percent;
         ApplyMicVisuals(percent, _micMuted);
-        audio.SetCaptureVolume(_micDeviceId, percent);
-        _controller.NotifyExternalAudioChange();
+        audio.QueueEndpointVolume(_micDeviceId, percent);
+        _controller.ScheduleSystemAudioRefresh();
     }
 
     private void MicMute_Click(object sender, RoutedEventArgs e)
@@ -538,8 +592,8 @@ public partial class TrayFlyoutWindow : Window
         int percent = (int)Math.Round(e.NewValue);
         _masterPercent = percent;
         ApplyMasterVisuals(percent, _masterMuted);
-        audio.SetMasterVolume(percent);
-        _controller.NotifyExternalAudioChange();
+        audio.QueueEndpointVolume(_masterDeviceId, percent);
+        _controller.ScheduleSystemAudioRefresh();
     }
 
     private void MasterMute_Click(object sender, RoutedEventArgs e)
@@ -571,8 +625,8 @@ public partial class TrayFlyoutWindow : Window
         var audio = _controller.AudioManagerInstance;
         if (_isUpdatingUi || audio == null) return;
 
-        audio.SetAppVolume(vm.ProcessId, vm.IsSystemSounds, percent);
-        _controller.NotifyExternalAudioChange();
+        audio.QueueSessionVolume(vm.ProcessId, vm.IsSystemSounds, percent);
+        _controller.ScheduleSystemAudioRefresh();
     }
 
     private void AppMute_Click(object sender, RoutedEventArgs e)
@@ -742,6 +796,26 @@ public partial class TrayFlyoutWindow : Window
 
     #region Audio Device Actions & Dedicated Handle Drag-Reorder
 
+    private void DeviceSettings_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement card) return;
+        string? id = card == TrayMasterCard ? _masterDeviceId
+            : card == TrayMicCard ? _micDeviceId : (card.DataContext as AudioDeviceInfo)?.Id;
+        if (!AudioManager.IsValidEndpointId(id)) return;
+        e.Handled = true;
+        var menu = DeviceSettingsMenu.Create(card, id!, _uiScale);
+        _isContextMenuOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            _isContextMenuOpen = false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (IsVisible && !IsActive && !_isContextMenuOpen) HideFlyout();
+            });
+        };
+        menu.IsOpen = true;
+    }
+
     private void Device_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: AudioDeviceInfo device } && device.IsActive && !device.IsDefault)
@@ -792,7 +866,7 @@ public partial class TrayFlyoutWindow : Window
     {
         if (sender is Button { DataContext: AudioDeviceInfo device })
         {
-            _controller.HandleToggleFavorite(device, EDataFlow.eRender);
+            _controller.HandleToggleFavorite(device, DeviceFlow);
             RefreshContent(reposition: true);
         }
     }
@@ -844,7 +918,7 @@ public partial class TrayFlyoutWindow : Window
 
         if (!string.Equals(draggedId, target.Id, StringComparison.OrdinalIgnoreCase))
         {
-            _controller.HandleReorderActiveDevice(EDataFlow.eRender, draggedId, target.Id);
+            _controller.HandleReorderActiveDevice(DeviceFlow, draggedId, target.Id);
             RefreshContent(reposition: false);
         }
 

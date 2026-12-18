@@ -1,6 +1,4 @@
 using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
 
 namespace AudioSwitch;
 
@@ -8,6 +6,12 @@ public partial class App : Application
 {
     private const string MutexName = @"Local\AudioSwitch_SingleInstance_Mutex_v1";
     private const string ActivateEventName = @"Local\AudioSwitch_Activate_Event_v1";
+
+    private readonly bool _startRuntime;
+    public App() : this(true) { }
+
+    // Layout checks pump the dispatcher without opening audio devices or registering the tray hook.
+    internal App(bool startRuntime) => _startRuntime = startRuntime;
 
     private Mutex? _instanceMutex;
     private EventWaitHandle? _activateEvent;
@@ -17,10 +21,8 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        // Отключаем D3D9/GPU-буферы WPF ради минимального потребления ОЗУ на Windows 10/11
-        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-
         base.OnStartup(e);
+        if (!_startRuntime) return;
 
         if (e.Args.Contains("--elevated-op", StringComparer.Ordinal))
         {
@@ -98,12 +100,12 @@ public partial class App : Application
     private void ListenForActivation()
     {
         if (_activateEvent == null || _stopListener == null) return;
-        WaitHandle[] handles = { _activateEvent, _stopListener.WaitHandle };
+        WaitHandle[] handles = { _stopListener.WaitHandle, _activateEvent };
 
         while (true)
         {
             int idx = WaitHandle.WaitAny(handles);
-            if (idx != 0) break;
+            if (idx == 0 || Dispatcher.HasShutdownStarted) break;
 
             Dispatcher.BeginInvoke(() => _mainWindow?.ShowMainWindow());
         }
@@ -112,9 +114,11 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { _stopListener?.Set(); } catch { }
-        try { _activationThread?.Join(300); } catch { }
-        try { _activateEvent?.Dispose(); } catch { }
-        try { _stopListener?.Dispose(); } catch { }
+        if (_activationThread == null || _activationThread.Join(500))
+        {
+            _activateEvent?.Dispose();
+            _stopListener?.Dispose();
+        }
 
         ThemeManager.Shutdown();
 

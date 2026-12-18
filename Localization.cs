@@ -31,7 +31,9 @@ public sealed class Loc : INotifyPropertyChanged
 
     public string MicrophoneHeader => _isEn ? "MICROPHONE" : "МИКРОФОН";
     public string ApplicationsHeader => _isEn ? "APPLICATIONS" : "ПРИЛОЖЕНИЯ";
-    public string OfflineFavoritesHeader => _isEn ? "FAVORITES · OFFLINE" : "ИЗБРАННЫЕ · НЕАКТИВНЫ";
+    public string ReverseOrder => _isEn ? "Reverse order (as in tray)" : "Обратный порядок элементов (как в трее)";
+    public string DeviceMenu => _isEn ? "Device menu in main window" : "Контекстное меню устройств в окне";
+    public string DeviceSettings => _isEn ? "Go to settings" : "Перейти к настройкам";
     public string DisabledTitle => _isEn ? "Disabled" : "Отключённые";
     public string HiddenAppsTitle => _isEn ? "Hidden" : "Скрытые";
     public string NoAppsText => _isEn ? "No active audio sessions" : "Нет активных аудиосессий";
@@ -51,6 +53,13 @@ public sealed class Loc : INotifyPropertyChanged
 
     public string SettingsTooltip => _isEn ? "Settings" : "Настройки";
     public string MinimizeTooltip => _isEn ? "Minimize" : "Свернуть";
+    public string CloseTrayTooltip => _isEn ? "Close (to tray)" : "Закрыть (в трей)";
+    public string IconLabel => _isEn ? "App and tray icon" : "Значок приложения и трея";
+    public string IconRing => _isEn ? "Ring" : "Кольцо";
+    public string IconSpeaker => _isEn ? "Speaker" : "Динамик";
+    public string IconWave => _isEn ? "Wave" : "Волна";
+    public string IconDial => _isEn ? "Dial" : "Регулятор";
+    public string IconClassic => _isEn ? "Classic" : "Классика";
     public string CloseTooltip => _isEn ? "Close" : "Закрыть";
     public string DragReorderTooltip => _isEn ? "Drag to reorder" : "Перетащить для изменения порядка";
     public string CommsDeviceTooltip => _isEn ? "Default communication device" : "Устройство связи по умолчанию";

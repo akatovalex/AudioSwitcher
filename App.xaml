@@ -65,7 +65,7 @@
                             <Grid Background="Transparent" Margin="2,0,0,0">
                                 <Track x:Name="PART_Track" IsDirectionReversed="True">
                                     <Track.Thumb>
-                                        <Thumb>
+                                        <Thumb Width="13" Height="13">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
                                                     <Border Background="{DynamicResource ScrollThumbBrush}" CornerRadius="2.5"/>
@@ -92,7 +92,7 @@
                             <Border x:Name="Bd"
                                     Background="Transparent"
                                     CornerRadius="6"
-                                    Padding="8,5"
+                                    Padding="5,5"
                                     SnapsToDevicePixels="True">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
@@ -134,6 +134,14 @@
                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PillActiveBgBrush}"/>
                                     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                                 </Trigger>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="GroupName" Value="ThemeMode"/>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardActiveBgBrush}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                </MultiTrigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -625,7 +633,7 @@
                                         </RepeatButton>
                                     </Track.IncreaseRepeatButton>
                                     <Track.Thumb>
-                                        <Thumb>
+                                        <Thumb Width="13" Height="13">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
                                                     <Ellipse x:Name="ThumbDot"
@@ -657,7 +665,7 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="Expander">
                             <StackPanel>
-                                <ToggleButton IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                <ToggleButton Height="28" IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                                               Cursor="Hand"
                                               Background="Transparent"
                                               BorderThickness="0">
@@ -743,6 +751,10 @@
                                         <ColumnDefinition Width="18"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
+                                    <Viewbox x:Name="CommandIcon" Width="12" Height="12" HorizontalAlignment="Left">
+                                        <Path x:Name="CommandPath" Data="M2,9H6L12,4V20L6,15H2Z M16,9Q19,12 16,15 M19,5Q25,12 19,19"
+                                              Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.8" StrokeLineJoin="Round"/>
+                                    </Viewbox>
                                     <Viewbox x:Name="Check" Width="11" Height="11" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Left">
                                         <Path Data="M 4,12 L 10,18 L 20,6"
                                               Stroke="{DynamicResource AccentBrush}"
@@ -755,10 +767,14 @@
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="Tag" Value="DeviceSettings">
+                                    <Setter TargetName="CommandPath" Property="Data" Value="M13,3H21V11 M21,3L10,14 M9,4H3V21H20V15"/>
+                                </Trigger>
                                 <Trigger Property="IsHighlighted" Value="True">
                                     <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverSurfaceBrush}"/>
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="CommandIcon" Property="Visibility" Value="Collapsed"/>
                                     <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
                                     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                                 </Trigger>
