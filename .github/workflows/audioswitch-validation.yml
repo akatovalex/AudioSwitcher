@@ -1,0 +1,40 @@
+name: AudioSwitch Windows validation
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audioswitch-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact source revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/zipball/$GITHUB_SHA" -o source.zip
+          mkdir unpacked
+          if command -v unzip >/dev/null; then
+            unzip -q source.zip -d unpacked
+          else
+            7z x -y source.zip -ounpacked
+          fi
+          roots=(unpacked/*)
+          [[ ${#roots[@]} == 1 ]]
+          mv "${roots[0]}" project
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run automated checks and build locally
+        shell: cmd
+        working-directory: project
+        run: call Build.bat

@@ -25,6 +25,15 @@ public sealed class Loc : INotifyPropertyChanged
         LanguageChanged?.Invoke();
     }
 
+    public string MiniButton => _isEn ? "Show mini player button" : "Кнопка мини-плеера";
+    public string MiniOpen => _isEn ? "Mini player" : "Мини-плеер";
+    public string MiniClose => _isEn ? "Back to full view" : "Вернуться к вкладкам";
+    public string Outputs => _isEn ? "Output" : "Вывод";
+    public string TrayDouble => _isEn ? "Double-click tray icon to open mixer" : "Открывать микшер двойным кликом по значку в трее";
+    public string MediaKeys => _isEn ? "Media controls" : "Команды мультимедиа";
+    public string GuardTracks => _isEn ? "Double-click to change tracks" : "Переключение треков двойным нажатием";
+    public string PrevTrack => _isEn ? "Previous track" : "Предыдущий трек";
+    public string NextTrack => _isEn ? "Next track" : "Следующий трек";
     public string TabMixer => _isEn ? "Mixer" : "Микшер";
     public string TabAudio => _isEn ? "Audio" : "Аудио";
     public string TabMicrophones => _isEn ? "Microphones" : "Микрофоны";

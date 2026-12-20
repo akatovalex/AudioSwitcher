@@ -1,4 +1,4 @@
-<Application x:Class="AudioSwitch.App"
+<Application xmlns:local="clr-namespace:AudioSwitch" x:Class="AudioSwitch.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
@@ -609,15 +609,15 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
                             <Grid Height="18" Background="Transparent">
-                                <Border Height="3.5" Background="{DynamicResource SliderTrackBrush}" CornerRadius="2" VerticalAlignment="Center"/>
+                                <Border Height="{Binding RailHeight, RelativeSource={RelativeSource AncestorType={x:Type local:VolumeSlider}}, FallbackValue=3.5}" Background="{DynamicResource SliderTrackBrush}" CornerRadius="4" VerticalAlignment="Center"/>
                                 <Track x:Name="PART_Track" VerticalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Command="Slider.DecreaseLarge">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="3.5"
+                                                    <Border Height="{Binding RailHeight, RelativeSource={RelativeSource AncestorType={x:Type local:VolumeSlider}}, FallbackValue=3.5}"
                                                             Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                            CornerRadius="2,0,0,2"
+                                                            CornerRadius="4,0,0,4"
                                                             VerticalAlignment="Center"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
@@ -627,7 +627,7 @@
                                         <RepeatButton Command="Slider.IncreaseLarge">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="3.5" Background="Transparent"/>
+                                                    <Border Height="{Binding RailHeight, RelativeSource={RelativeSource AncestorType={x:Type local:VolumeSlider}}, FallbackValue=3.5}" Background="Transparent"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>

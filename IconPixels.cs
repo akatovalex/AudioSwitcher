@@ -5,6 +5,14 @@ internal enum IconKind { Ring, Speaker, Wave, Dial, Classic }
 // Rasterize on a 16-unit grid. WPF and the shell both accept premultiplied BGRA.
 internal static class IconPixels
 {
+    // Small taskbar glyphs need not be regenerated for every one-percent change.
+    // Keep nonzero volume distinct from silence and preserve the maximum endpoint.
+    internal static int TaskbarVolume(int percent, bool muted)
+    {
+        int value = Math.Clamp(percent, 0, 100);
+        return muted || value == 0 ? 0 : Math.Min(100, ((value + 4) / 5) * 5);
+    }
+
     internal static IconKind Parse(string? key) => key switch
     {
         "Speaker" => IconKind.Speaker,

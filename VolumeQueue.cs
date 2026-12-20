@@ -11,16 +11,21 @@ internal sealed class VolumeQueue(Func<VolumeQueue.IWriter> create) : IDisposabl
     }
 
     private readonly Dictionary<VolumeTarget, int> _pending = new();
-    private bool _closed, _writing;
+    private readonly Queue<VolumeTarget> _order = new();
+    private bool _closed, _writing, _retiring;
     private Task? _worker;
 
-    public bool HasWork { get { lock (_pending) return _writing || _pending.Count > 0; } }
+    public bool HasWork { get { lock (_pending) return _writing || _retiring || _pending.Count > 0; } }
+
+    // Writer retirement is resource cleanup, not a pending change to system volume.
+    public bool HasPendingWrites { get { lock (_pending) return _writing || _pending.Count > 0; } }
 
     internal void Post(VolumeTarget target, int percent)
     {
         lock (_pending)
         {
             if (_closed) return;
+            if (!_pending.ContainsKey(target)) _order.Enqueue(target);
             _pending[target] = Math.Clamp(percent, 0, 100);
             _worker ??= Task.Run(Drain);
             Monitor.Pulse(_pending);
@@ -38,10 +43,20 @@ internal sealed class VolumeQueue(Func<VolumeQueue.IWriter> create) : IDisposabl
                 lock (_pending)
                 {
                     _writing = false;
-                    if (!_closed && _pending.Count == 0) Monitor.Wait(_pending, 180);
-                    if (_pending.Count == 0) return;
-                    next = _pending.First();
-                    _pending.Remove(next.Key);
+                    if (!_closed && _pending.Count == 0)
+                    {
+                        long deadline = Environment.TickCount64 + 180;
+                        while (!_closed && _pending.Count == 0)
+                        {
+                            int remaining = (int)Math.Max(0, deadline - Environment.TickCount64);
+                            if (remaining == 0) break;
+                            Monitor.Wait(_pending, remaining);
+                        }
+                    }
+                    if (_pending.Count == 0) { _retiring = true; return; }
+                    var target = _order.Dequeue();
+                    next = new(target, _pending[target]);
+                    _pending.Remove(target);
                     _writing = true;
                 }
                 try
@@ -52,21 +67,29 @@ internal sealed class VolumeQueue(Func<VolumeQueue.IWriter> create) : IDisposabl
                 catch (Exception ex)
                 {
                     System.Diagnostics.Trace.TraceWarning(ex.Message);
-                    writer?.Dispose();
-                    writer = null;
+                    ReleaseWriter(ref writer);
                 }
             }
         }
         finally
         {
-            writer?.Dispose();
+            ReleaseWriter(ref writer);
             lock (_pending)
             {
                 _writing = false;
+                _retiring = false;
                 // A new value may arrive while the previous writer is being disposed.
                 _worker = _pending.Count == 0 ? null : Task.Run(Drain);
             }
         }
+    }
+
+    private static void ReleaseWriter(ref IWriter? writer)
+    {
+        var previous = writer;
+        writer = null;
+        try { previous?.Dispose(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
     }
 
     public void Dispose()
@@ -78,6 +101,14 @@ internal sealed class VolumeQueue(Func<VolumeQueue.IWriter> create) : IDisposabl
             worker = _worker;
             Monitor.Pulse(_pending);
         }
-        worker?.Wait(500);
+        // A retiring worker can hand off pending values to a successor. Wait for
+        // the entire chain, not just the task observed when closing began.
+        long deadline = Environment.TickCount64 + 500;
+        while (worker != null)
+        {
+            int remaining = (int)Math.Max(0, deadline - Environment.TickCount64);
+            if (!worker.Wait(remaining)) break;
+            lock (_pending) worker = _worker;
+        }
     }
 }

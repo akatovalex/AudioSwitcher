@@ -9,17 +9,27 @@ void Check(bool ok, string name)
     total++;
 }
 var settings = JsonSerializer.Deserialize<AppSettings>("""{"Language":"EN","HiddenApps":["music"]}""")!;
-Check(settings.ReverseOrder && !settings.DeviceMenu && settings.HiddenApps.Single()=="music", "Legacy settings");
-settings.ReverseOrder = false;
+Check(!settings.ReverseOrder && !settings.DeviceMenu && settings.HiddenApps.Single()=="music", "Legacy settings");
+Check(!settings.MiniPlayer && !settings.DoubleClickMaximize && settings.MediaCommands && !settings.DoubleClickTracks && settings.ShowMiniButton, "New defaults");
+Check(settings.DoubleClickTray, "Tray double click enabled for legacy settings");
+settings.DoubleClickTray = false;
+settings.ReverseOrder = true;
+settings.DoubleClickTracks = true;
+settings.ShowMiniButton = false;
 settings.DeviceMenu = true;
 var saved = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
-Check(!saved.ReverseOrder && saved.DeviceMenu, "Persist both settings");
+Check(!saved.DoubleClickTray, "Persist disabled tray double click");
+Check(saved.ReverseOrder && saved.DeviceMenu && saved.DoubleClickTracks && !saved.ShowMiniButton, "Persist both settings");
 Check(LayoutOrder.For(false,false) == new LayoutOrder(0,0,2), "Standard mixer/output");
 Check(LayoutOrder.For(true,false) == new LayoutOrder(1,2,0), "Reversed mixer/output");
 Check(LayoutOrder.For(false,true).Microphone == 0, "Input top");
 Check(LayoutOrder.For(true,true).Microphone == 2, "Input bottom");
 AudioDeviceInfo D(string id, DeviceStatus state, bool favorite) => new()
     { Id=id, Title=id, Subtitle="", Status=state, IsFavorite=favorite };
+Check(D("a",DeviceStatus.Active,false) == D("a",DeviceStatus.Active,false), "Equal device snapshots");
+Check(D("a",DeviceStatus.Active,false) != D("a",DeviceStatus.Active,true), "Favorite change invalidates snapshot");
+Check(D("a",DeviceStatus.Active,false) != D("a",DeviceStatus.Disabled,false), "Status change invalidates snapshot");
+Check(!new[] { D("a",DeviceStatus.Active,false), D("b",DeviceStatus.Active,false) }.SequenceEqual(new[] { D("b",DeviceStatus.Active,false), D("a",DeviceStatus.Active,false) }), "Device order change invalidates list");
 var groups = DeviceGroups.WithDisabled([D("speaker",DeviceStatus.Active,false)],
     [D("a",DeviceStatus.Disabled,false), D("b",DeviceStatus.NotPresent,true), D("z",DeviceStatus.Unplugged,true)]);
 Check(groups.Active.Count == 1 && groups.Disabled.Count == 3, "Device counts");
@@ -31,6 +41,67 @@ Check(LayoutOrder.Position(0,0,13)==0, "Empty track");
 Check(LayoutOrder.Position(107,213,13) > .50 && LayoutOrder.Position(107,213,13) < .51, "Fractional positions");
 Check(Enumerable.Range(0,640).Select(i=>LayoutOrder.Position(i,640,13)).Distinct().Count()>600, "High DPI positions");
 
+Check(LayoutOrder.IsExternalSize(600, 500, 384, 1080), "Wide tile preserved");
+Check(LayoutOrder.IsExternalSize(384, 1070, 384, 1080), "Full-height tile preserved");
+Check(!LayoutOrder.IsExternalSize(384, 520, 384, 1080), "Restored compact size releases tile guard");
+Check(LayoutOrder.ClampOrigin(-1800, 400, -1920, 0) == -1800, "Negative monitor origin");
+Check(LayoutOrder.ClampOrigin(-3000, 400, -1920, 0) == -1920, "Removed monitor recovery");
+Check(LayoutOrder.ClampOrigin(1000, 400, 0, 1080) == 680, "Portrait right edge");
+Check(LayoutOrder.ClampOrigin(500, 1200, 0, 1080) == 0, "Oversized window starts at work area");
+Check(LayoutOrder.ClampOrigin(int.MaxValue, 400, 0, 1080) == 680, "Extreme coordinate");
+var roundtrip = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { WindowX = -1800, WindowY = -200, MiniPlayer = true, MediaCommands = false, DoubleClickTracks = false }))!;
+Check(roundtrip.WindowX == -1800 && roundtrip.WindowY == -200 && roundtrip.MiniPlayer && !roundtrip.MediaCommands && !roundtrip.DoubleClickTracks, "Persist signed coordinates and new options");
+
+Check(LayoutOrder.ValidMiniHeight(null) == null && LayoutOrder.ValidMiniHeight(double.NaN) == null, "Invalid mini height");
+Check(LayoutOrder.ValidMiniHeight(240) == 240 && LayoutOrder.ValidMiniHeight(3000) == null, "Bounded mini height");
+Check(JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { MiniHeight = 240 }))!.MiniHeight == 240, "Mini height roundtrip");
+
+var appCode = File.ReadAllText("App.xaml.cs");
+Check(appCode.Contains("catch (WaitHandleCannotBeOpenedException)") && appCode.Contains("Shutdown(activated ? 0 : 1)"), "Activation startup retry and failure status");
+var jumpCode = File.ReadAllText("DeviceJumpList.cs");
+Check(jumpCode.Contains("pipe.Connect(5000)") && jumpCode.Contains("timeout.CancelAfter(1500)"), "Bounded startup wait and read timeout");
+Check(jumpCode.Contains("using var process = System.Diagnostics.Process.GetCurrentProcess()"), "Session lookup disposes process wrapper");
+var mainCode = File.ReadAllText("MainWindow.xaml.cs").ReplaceLineEndings("\n");
+var meterRecoveryCode = File.ReadAllText("AudioCore.cs");
+Check(meterRecoveryCode.Split("_sessionMeters.RemoveAt(i--);").Length == 3, "Failed session meters removed on HRESULT or exception");
+Check(meterRecoveryCode.Contains("if (_endpoint.GetMasterVolumeLevelScalar(out _) < 0) Reset();"), "Failed cached endpoint invalidated");
+var sessionErrorCode = File.ReadAllText("AudioCore.cs");
+Check(sessionErrorCode.Split("ctrl.GetState(out AudioSessionState state) != 0 || state == AudioSessionState.Expired").Length == 3, "Expired and unreadable sessions excluded from listing and writes");
+Check(sessionErrorCode.Contains("pidResult < 0 || pid == 0") && sessionErrorCode.Contains("pidResult < 0 || sessionPid == 0"), "Invalid process IDs excluded");
+Check(sessionErrorCode.Contains("simpleVol.GetMasterVolume(out float vol) != 0 || simpleVol.GetMute(out bool muted) != 0"), "Unreadable session volume excluded");
+var boundedCacheCode = File.ReadAllText("AudioCore.cs");
+Check(boundedCacheCode.Contains("StoreBounded(_iconCache, exePath, icon, MaxIconCacheEntries)") && boundedCacheCode.Contains("StoreBounded(_processCache, pid,"), "Process and icon cache bounded insertion");
+Check(boundedCacheCode.Contains("StoreBounded(_fxGuidCache, deviceId, loaded, MaxFxGuidCacheEntries)"), "FX cache bounded insertion");
+Check(boundedCacheCode.Contains("!cache.ContainsKey(key) && cache.Count >= capacity") && boundedCacheCode.Contains("cache.Remove(victim);"), "Cache replacement does not evict on existing key");
+Check(mainCode.Contains("public void ScheduleIdleMemoryTrim()\n    {\n        if (_isExplicitExit) return;") && mainCode.Contains("public void OnTrayFlyoutHidden()\n    {\n        if (_isExplicitExit) return;"), "Shutdown cannot rearm idle trim through flyout");
+Check(mainCode.Contains("if (!_idleTrimTimer.IsEnabled) _idleTrimTimer.Start();"), "Idle trim requests coalesce");
+Check(mainCode.Contains("bool shouldRunMixerTimers = !_isExplicitExit && IsLoaded") && mainCode.Contains("private void Window_StateChanged(object? sender, EventArgs e)\n    {\n        if (_isExplicitExit) return;"), "Window state cannot restart timers during shutdown");
+Check(mainCode.Contains("SystemEvents.PowerModeChanged += OnPowerModeChanged") && mainCode.Contains("SystemEvents.PowerModeChanged -= OnPowerModeChanged"), "Power event subscription lifetime");
+Check(mainCode.Contains("PowerModes.Resume") && mainCode.Contains("_invalidateDevices = true;"), "Resume schedules device refresh");
+Check(mainCode.Contains("if (!IsLoaded || _miniActive || _isUpdatingUi) return;"), "Mini mode tab guard");
+Check(mainCode.Contains("!_armedMedia.IsMouseOver") && mainCode.Contains("Window_MediaDeactivated"), "Media confirmation cancellation");
+Check(mainCode.Contains("SetIsMediaArmed(button, true)") && mainCode.Contains("SetIsMediaArmed(_armedMedia, false)"), "Media visual state reset");
+Check(mainCode.Contains("private void OnLanguageChanged()\n    {\n        if (_isExplicitExit) return;\n        RefreshJumpList();"), "Jump List follows language changes");
+Check(mainCode.Contains("if (_isExplicitExit) return;\n\n        if (_settings.MinimizeToTrayOnClose)"), "Explicit closing does not repeat settings save");
+var trayHostCode = File.ReadAllText("TrayIconHost.cs");
+Check(trayHostCode.Contains("_iconRegistered = Shell_NotifyIcon(NIM_ADD, ref data)") && trayHostCode.Contains("!Shell_NotifyIcon(NIM_MODIFY, ref data)"), "Tray registration failure tracked");
+Check(trayHostCode.Contains("!tipChanged && !iconChanged && _iconRegistered") && trayHostCode.Contains("_lastRegistrationAttempt >= 1000"), "Tray retry throttled even for unchanged state");
+Check(mainCode.Contains("ExplorerRestarted += OnExplorerRestarted") && mainCode.Contains("ExplorerRestarted -= OnExplorerRestarted"), "Explorer event lifetime");
+Check(mainCode.Contains("_audioManager.AdjustMasterVolume(steps * 2);\n        NotifyExternalAudioChange();"), "Tray wheel uses shared refresh");
+Check(mainCode.Contains("public void NotifyExternalAudioChange()\n    {\n        if (_isExplicitExit) return;\n        if (VolumeBusy)"), "External refresh respects pending volume writes");
+Check(mainCode.Contains("MasterCard.Visibility != Visibility.Visible || _masterDeviceId == null") && mainCode.Contains("float rawMic = (_micDeviceId == null"), "Main endpoint meters require valid device IDs");
+var trayCode = File.ReadAllText("TrayFlyoutWindow.xaml.cs");
+var vmCode = File.ReadAllText("ViewModels.cs");
+var sliderCode = File.ReadAllText("VolumeSlider.cs");
+Check(mainCode.Contains("if (!target[i].MatchesSession(snapshots[i]))") && trayCode.Contains("if (!target[i].MatchesSession(snapshots[i]))"), "Stable session order fast path in both views");
+Check(vmCode.Contains("ProcessId == snap.ProcessId && AppKey == snap.AppKey && IsSystemSounds == snap.IsSystemSounds"), "Session identity includes immutable metadata");
+Check(mainCode.Contains("aliveKeys.Contains((target[i].ProcessId, target[i].AppKey, target[i].IsSystemSounds))") && trayCode.Contains("aliveKeys.Contains((target[i].ProcessId, target[i].AppKey, target[i].IsSystemSounds))"), "Remove stale session identities in both views");
+Check(sliderCode.Contains("IsEnabledChanged += (_, _) => { if (!IsEnabled) EndDrag(); };"), "Disabled slider ends drag");
+Check(sliderCode.Contains("if (!IsEnabled || !IsVisible || !IsMouseCaptured || Mouse.LeftButton"), "Render drag guards invalid state");
+Check(sliderCode.Contains("if (!IsMouseCaptured) EndDrag();"), "Ignore unrelated capture loss");
+Check(mainCode.Contains("if (!_audioChangeDebounceTimer.IsEnabled) _audioChangeDebounceTimer.Start();"), "Audio burst coalescing");
+Check(trayCode.Contains("if (_controller.AudioManagerInstance is { } audio) RefreshMixer(audio);"), "Periodic tray refresh avoids forced positioning");
+Check(vmCode.Contains("(next == 0) == (_peakLevel == 0)"), "Peak zero transition guard");
 var main = XDocument.Load("MainWindow.xaml");
 var tray = XDocument.Load("TrayFlyoutWindow.xaml");
 XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
@@ -44,6 +115,10 @@ var themes = main.Descendants().Where(e=>e.Attribute("GroupName")?.Value=="Theme
 Check(themes.Length==5 && themes.All(e=>e.Attribute("MouseEnter")==null && e.Attribute("MouseLeave")==null &&
     e.Attribute("Checked")?.Value=="Theme_Checked"), "Apply themes only on selection");
 Check(settings.IconStyle=="Ring" && IconPixels.Parse(null)==IconKind.Ring && IconPixels.Parse("42")==IconKind.Ring,"Icon fallback");
+Check(IconPixels.TaskbarVolume(1,false)==5 && IconPixels.TaskbarVolume(5,false)==5 &&
+    IconPixels.TaskbarVolume(6,false)==10 && IconPixels.TaskbarVolume(100,false)==100 &&
+    IconPixels.TaskbarVolume(80,true)==0 && IconPixels.TaskbarVolume(-1,false)==0 &&
+    IconPixels.TaskbarVolume(101,false)==100, "Taskbar icon buckets and mute");
 var options=Find(main,"IconChoices").Elements().Select(e=>e.Attribute("Tag")!.Value).ToList();
 Check(options.SequenceEqual(Enum.GetNames<IconKind>()), "All app/tray icon options");
 foreach(var key in options)
@@ -79,6 +154,11 @@ foreach(var xml in new[]{main,tray})
     Check(xml.Descendants().Count(e=>e.Attribute("PreviewMouseRightButtonUp")?.Value=="DeviceSettings_RightClick")==4,"Context menu");
     Check(xml.Descendants().Where(e=>e.Name.LocalName=="RadioButton").All(e=>e.Descendants().Any(p=>p.Name.LocalName==((string?)e.Attribute("GroupName")=="IconMode" ? "Image" : "Path"))),"Tab icons");
 }
+Check(LayoutOrder.ScreenPoint(0xFF38FC18L) == (-1000, -200), "Signed mouse coordinates on secondary displays");
+Check(LayoutOrder.ScreenPoint(0x03840780L) == (1920, 900), "Screen point unpacking");
+Check((string?)Find(main,"MasterSlider").Attribute("RailHeight")=="7" &&
+      (string?)Find(tray,"TrayMasterSlider").Attribute("RailHeight")=="7","Double output slider thickness");
+Check(Find(main,"MiniToggle").Parent == Find(main,"PinButton").Parent, "Mini and pin share toolbar");
 var scale=Find(main,"ScaleSlider");
 Check(scale.Name.LocalName=="VolumeSlider" && (string?)scale.Attribute("IsMoveToPointEnabled")=="False" &&
       (string?)scale.Attribute("Minimum")=="80" && (string?)scale.Attribute("Maximum")=="180" &&
@@ -135,6 +215,9 @@ foreach (double monitorTop in new[]{-900d,0d,120d})
         Check(current.Top>=monitorTop+4 && current.Height==Math.Min(desired,710), "Only space above bar used");
     }
 }
+Check(LayoutOrder.VerticalPixels(100.4, 200.4, 1.25) == (126, 376), "Fractional DPI rounds both edges");
+Check(LayoutOrder.VerticalPixels(100.4, 200.4, 1.5).Bottom == LayoutOrder.VerticalPixels(150.4, 150.4, 1.5).Bottom, "Reverse fit preserves physical bottom");
+Check(LayoutOrder.VerticalPixels(-200.4, 100.4, 1.25) == (-250, -125), "Negative monitor coordinates");
 Check(LayoutOrder.Place(70,null,550,158,0,1080)==(70d,550d),"Standard mode keeps top");
 Check(LayoutOrder.Place(670,null,550,158,0,1080)==(526d,550d),"Standard mode avoids bottom clipping");
 foreach (var xml in new[]{main,tray})
@@ -159,13 +242,63 @@ Check(start.Wait(3000),"Worker startup");
 for(int i=0;i<10000;i++) queue.Post(a,i%100);
 queue.Post(b,150);
 queue.Post(c,-1);
-Check(queue.HasWork,"Pending writes");
+Check(queue.HasWork && queue.HasPendingWrites,"Pending writes");
 resume.Set();
 queue.Dispose();
 Check(writes.Count==4 && writes.Contains((a,99)) && writes.Contains((b,100)) && writes.Contains((c,0)), "Coalescing and clamping");
 Check(disposed==1 && !queue.HasWork, "Writer disposed");
 queue.Post(a,7);
 Check(!queue.HasWork && writes.Count==4,"No writes after shutdown");
+// A re-posted active target must not jump ahead of an already queued target.
+var fairWrites = new List<(VolumeTarget,int)>();
+using var fairStarted = new ManualResetEventSlim();
+using var fairResume = new ManualResetEventSlim();
+var fairQueue = new VolumeQueue(() => new Probe((key,value) => {
+    fairWrites.Add((key,value));
+    if (fairWrites.Count == 1) { fairStarted.Set(); fairResume.Wait(3000); }
+}, () => {}));
+fairQueue.Post(a, 1);
+Check(fairStarted.Wait(3000), "Fair queue startup");
+fairQueue.Post(b, 20);
+fairQueue.Post(a, 30);
+Parallel.For(0, 1000, i => fairQueue.Post(a, i % 100));
+fairQueue.Post(a, 77);
+fairQueue.Post(b, 42);
+fairResume.Set();
+fairQueue.Dispose();
+Check(fairWrites.SequenceEqual(new[]{(a,1),(b,42),(a,77)}), "FIFO targets and latest concurrent value");
+Check(!fairQueue.HasWork, "Fair queue drained");
+using var retiring = new ManualResetEventSlim();
+using var finishRetiring = new ManualResetEventSlim();
+int retireWrites = 0;
+int created = 0;
+var retiringQueue = new VolumeQueue(() => {
+    int instance = Interlocked.Increment(ref created);
+    return new Probe((_, _) => Interlocked.Increment(ref retireWrites), () => {
+        if (instance == 1) { retiring.Set(); finishRetiring.Wait(3000); }
+    });
+});
+retiringQueue.Post(a, 10);
+Check(retiring.Wait(3000), "Writer retirement started");
+Check(retiringQueue.HasWork, "Retiring writer remains busy");
+Check(!retiringQueue.HasPendingWrites, "Retirement alone does not block UI refresh");
+retiringQueue.Post(a, 20);
+Check(retiringQueue.HasPendingWrites, "New write during retirement blocks UI refresh");
+var closing = Task.Run(retiringQueue.Dispose);
+finishRetiring.Set();
+Check(closing.Wait(3000) && retireWrites == 2 && !retiringQueue.HasWork, "Shutdown drains successor writer");
+int attempts = 0, releases = 0;
+using var recovered = new ManualResetEventSlim();
+var retryQueue = new VolumeQueue(() => new Probe((_, _) => {
+    if (Interlocked.Increment(ref attempts) == 1) throw new InvalidOperationException("Test failure");
+    recovered.Set();
+}, () => Interlocked.Increment(ref releases)));
+retryQueue.Post(a, 10);
+Check(SpinWait.SpinUntil(() => Volatile.Read(ref releases) == 1, 3000), "Failed writer released");
+retryQueue.Post(a, 20);
+Check(recovered.Wait(3000), "New writer handles subsequent command");
+retryQueue.Dispose();
+Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
 Console.WriteLine($"{total} checks passed");
 
 sealed class Probe(Action<VolumeTarget,int> write,Action release) : VolumeQueue.IWriter

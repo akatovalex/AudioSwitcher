@@ -41,6 +41,23 @@ internal readonly record struct LayoutOrder(int Bar, int Speaker, int Microphone
         return (Math.Clamp(top, start, Math.Max(start, end - fit)), fit);
     }
 
+    // Round both edges, not top and height independently: the anchored bottom
+    // must remain on the same physical pixel across fractional-DPI layout passes.
+    internal static (int Top, int Bottom) VerticalPixels(double top, double height, double scale) =>
+        ((int)Math.Round(top * scale), (int)Math.Round((top + height) * scale));
+
+    internal static bool IsExternalSize(double width, double height, double preferredWidth, double workHeight) =>
+        Math.Abs(width - preferredWidth) > 2 || Math.Abs(height - workHeight) <= 16;
+
+    internal static (int X, int Y) ScreenPoint(long packed) =>
+        (unchecked((short)packed), unchecked((short)(packed >> 16)));
+
+    internal static double? ValidMiniHeight(double? height) =>
+        height is double h && double.IsFinite(h) && h >= 150 && h <= 2000 ? h : null;
+
+    internal static int ClampOrigin(int origin, int extent, int start, int end) =>
+        (int)Math.Clamp((long)origin, start, Math.Max((long)start, (long)end - Math.Max(1, extent)));
+
     internal static double SliderValue(double fraction, double min, double max, double step)
     {
         double delta = Math.Clamp(fraction, 0, 1) * (max - min);

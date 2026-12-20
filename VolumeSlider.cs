@@ -8,6 +8,14 @@ namespace AudioSwitch;
 
 public sealed class VolumeSlider : Slider
 {
+    public static readonly DependencyProperty RailHeightProperty = DependencyProperty.Register(
+        nameof(RailHeight), typeof(double), typeof(VolumeSlider), new PropertyMetadata(3.5));
+    public double RailHeight
+    {
+        get => (double)GetValue(RailHeightProperty);
+        set => SetValue(RailHeightProperty, value);
+    }
+
     public event EventHandler? DragFinished;
     private Track? _track;
     private bool _dragging;
@@ -18,6 +26,7 @@ public sealed class VolumeSlider : Slider
     {
         Unloaded += (_, _) => EndDrag();
         IsVisibleChanged += (_, _) => { if (!IsVisible) EndDrag(); };
+        IsEnabledChanged += (_, _) => { if (!IsEnabled) EndDrag(); };
     }
 
     public override void OnApplyTemplate()
@@ -36,7 +45,12 @@ public sealed class VolumeSlider : Slider
         }
         _offset = thumb.IsMouseOver ? e.GetPosition(thumb).X - thumb.ActualWidth / 2 : 0;
         Focus();
-        if (!CaptureMouse()) return;
+        if (!IsEnabled || !IsVisible || !CaptureMouse()) return;
+        if (!IsMouseCaptured || !IsEnabled || !IsVisible)
+        {
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            return;
+        }
         e.Handled = true;
         if (!_dragging)
         {
@@ -46,9 +60,16 @@ public sealed class VolumeSlider : Slider
         MoveTo(e.GetPosition(_track).X);
     }
 
+    protected override void OnPreviewMouseMove(MouseEventArgs e)
+    {
+        if (_dragging && IsMouseCaptured && _track != null)
+            MoveTo(e.GetPosition(_track).X);
+        base.OnPreviewMouseMove(e);
+    }
+
     private void RenderDrag(object? sender, EventArgs e)
     {
-        if (!IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed || _track == null)
+        if (!IsEnabled || !IsVisible || !IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed || _track == null)
         {
             EndDrag();
             return;
@@ -79,7 +100,7 @@ public sealed class VolumeSlider : Slider
 
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
-        EndDrag();
+        if (!IsMouseCaptured) EndDrag();
         base.OnLostMouseCapture(e);
     }
 

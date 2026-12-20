@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.2.5", branch = "release/" + version, tag = "v" + version;
+const string version = "1.2.6", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -43,6 +43,8 @@ try
         Git(repo,"rev-parse","--path-format=absolute","--git-common-dir")!=Git(tree,"rev-parse","--path-format=absolute","--git-common-dir"))
         throw new InvalidOperationException("Expected the separate worktree for "+branch);
     var expected = files.Select(f=>f.path).ToHashSet(StringComparer.Ordinal);
+    string[] images = ["mixer.png", "mini.png", "tray.png"];
+    foreach (var image in images) expected.Add("docs/screenshots/" + image);
     var head = Git(tree,"rev-parse","HEAD");
     void CheckPaths()
     {
@@ -73,11 +75,27 @@ try
             Directory.CreateDirectory(Path.GetDirectoryName(Target(file))!);
             File.Copy(Source(file),Target(file),true);
         }
-        Git(tree,["add","--",..expected]);
+        Git(tree,["add","--",..files.Select(f=>f.path)]);
         Verify();
         Git(tree,"diff","--cached","--check");
         Console.WriteLine(Git(tree,"diff","--cached","--stat"));
         Build(tree);
+        var docs = Path.Combine(tree,"docs","screenshots");
+        Directory.CreateDirectory(docs);
+        foreach (var image in images)
+        {
+            var input = OperatingSystem.IsWindows()
+                ? Path.Combine(tree, "artifacts", "screenshots", image)
+                : Path.Combine(root, "source", "docs", "screenshots", image);
+            var png = File.ReadAllBytes(input);
+            if (png.Length < 1024 || !png.AsSpan(0, 8).SequenceEqual(new byte[] {137,80,78,71,13,10,26,10}))
+                throw new InvalidDataException("Invalid screenshot: " + image);
+            var output = Path.Combine(docs,image);
+            if (File.Exists(output) && Git(tree,"ls-files","--","docs/screenshots/"+image) == "")
+                throw new IOException("Untracked file: "+image);
+            File.Copy(input,output,true);
+            Git(tree,"add","--","docs/screenshots/"+image);
+        }
         Verify();
         if (Git(tree,"diff","--name-only")!="") throw new InvalidOperationException("Files changed during build.");
         Console.WriteLine(Git(tree,"commit","-F",Path.Combine(root,"commit.txt")));
@@ -86,6 +104,9 @@ try
     if (Git(tree,"show","-s","--format=%P",head)!=basis || Git(tree,"status","--porcelain")!="")
         throw new InvalidOperationException("Expected one clean release commit on the current origin/main.");
     Verify();
+    foreach (var image in images)
+        if (Git(tree,"ls-files","--","docs/screenshots/"+image) == "")
+            throw new InvalidDataException("Missing screenshot: "+image);
     Git(tree,"diff","--check",basis,head);
     Console.WriteLine(Git(tree,"log","-1","--oneline"));
     if (prepare)
@@ -129,7 +150,7 @@ static void Build(string dir)
     Dotnet("run","--project","checks/AudioSwitch.Checks.csproj","-c","Release");
     Dotnet("build",project,"-c","Release","-p:EnableWindowsTargeting=true");
     if (OperatingSystem.IsWindows())
-        Dotnet("run","--project","checks/Wpf/WpfSmoke.csproj","-c","Release");
+        Dotnet("run","--project","checks/Wpf/WpfSmoke.csproj","-c","Release","--","--screenshots",Path.Combine(dir,"artifacts","screenshots"));
     else
     {
         Dotnet("build","checks/Wpf/WpfSmoke.csproj","-c","Release","-p:EnableWindowsTargeting=true");
@@ -137,6 +158,10 @@ static void Build(string dir)
     }
     Dotnet("list",project,"package","--vulnerable","--include-transitive");
     var folder = Path.Combine(dir,"artifacts",tag);
+    Directory.CreateDirectory(folder);
+    // Never accept a stale executable or checksum from an earlier build.
+    foreach (var name in new[] { "AudioSwitch.exe", "SHA256SUMS.txt" })
+        File.Delete(Path.Combine(folder,name));
     Dotnet("publish",project,"-c","Release","-r","win-x64","--self-contained","true",
         "-p:EnableWindowsTargeting=true","-p:PublishSingleFile=true","-p:PublishTrimmed=false",
         "-p:EnableCompressionInSingleFile=true","-p:DebugType=None","-o",folder);

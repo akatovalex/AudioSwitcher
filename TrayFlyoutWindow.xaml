@@ -740,7 +740,7 @@
                                         <ScaleTransform x:Name="TrayMasterMeterTransform" ScaleX="0" ScaleY="1"/>
                                     </Border.RenderTransform>
                                 </Border>
-                                <local:VolumeSlider IsMoveToPointEnabled="False" x:Name="TrayMasterSlider"
+                                <local:VolumeSlider IsMoveToPointEnabled="False" x:Name="TrayMasterSlider" RailHeight="7"
                                         Style="{StaticResource MinimalSliderStyle}"
                                         ValueChanged="MasterSlider_ValueChanged"/>
                             </Grid>

@@ -122,7 +122,7 @@ public sealed class AudioManager : IDisposable
     private string? _captureMeterKey;
     private volatile bool _disposed;
     private readonly VolumeQueue _volume = new(() => new SliderWriter());
-    public bool IsWritingVolume => _volume.HasWork;
+    public bool IsWritingVolume => _volume.HasPendingWrites;
 
     internal void QueueEndpointVolume(string? endpoint, int percent)
     {
@@ -610,9 +610,7 @@ public sealed class AudioManager : IDisposable
 
         lock (_cacheLock)
         {
-            if (_fxGuidCache.Count >= MaxFxGuidCacheEntries)
-                _fxGuidCache.Clear();
-            _fxGuidCache[deviceId] = loaded;
+            StoreBounded(_fxGuidCache, deviceId, loaded, MaxFxGuidCacheEntries);
         }
 
         return loaded;
@@ -925,7 +923,10 @@ public sealed class AudioManager : IDisposable
         {
             Guid iid = IID_IAudioSessionManager2;
             if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object mgrObj) != 0 || mgrObj is not IAudioSessionManager2 mgr)
+            {
+                ReleaseAcquired(mgrObj);
                 return false;
+            }
 
             try
             {
@@ -1019,6 +1020,7 @@ public sealed class AudioManager : IDisposable
             }
         }
 
+        ReleaseAcquired(obj);
         return new MasterVolumeInfo(id, title, 0, false, false, loudnessOn);
     }
 
@@ -1056,7 +1058,10 @@ public sealed class AudioManager : IDisposable
     {
         Guid iid = IID_IAudioEndpointVolume;
         if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) != 0 || obj is not IAudioEndpointVolume vol)
+        {
+            ReleaseAcquired(obj);
             return;
+        }
 
         try
         {
@@ -1126,7 +1131,10 @@ public sealed class AudioManager : IDisposable
     {
         Guid iid = IID_IAudioEndpointVolume;
         if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object obj) != 0 || obj is not IAudioEndpointVolume vol)
+        {
+            ReleaseAcquired(obj);
             return;
+        }
 
         try
         {
@@ -1165,6 +1173,7 @@ public sealed class AudioManager : IDisposable
                     ReleaseAcquired(vol);
                 }
             }
+            ReleaseAcquired(obj);
         }
         finally
         {
@@ -1303,7 +1312,10 @@ public sealed class AudioManager : IDisposable
                         {
                             Guid iid = IID_IAudioSessionManager2;
                             if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object mgrObj) != 0 || mgrObj is not IAudioSessionManager2 mgr)
+                            {
+                                ReleaseAcquired(mgrObj);
                                 continue;
+                            }
 
                             try
                             {
@@ -1321,22 +1333,21 @@ public sealed class AudioManager : IDisposable
                                         bool ownedByMeterCache = false;
                                         try
                                         {
-                                            ctrl.GetState(out AudioSessionState state);
-                                            if (state == AudioSessionState.Expired)
+                                            if (ctrl.GetState(out AudioSessionState state) != 0 || state == AudioSessionState.Expired)
                                                 continue;
 
                                             if (ctrl is not IAudioSessionControl2 ctrl2 || ctrl is not ISimpleAudioVolume simpleVol)
                                                 continue;
 
                                             bool isSystem = ctrl2.IsSystemSoundsSession() == 0;
-                                            ctrl2.GetProcessId(out uint pid);
+                                            int pidResult = ctrl2.GetProcessId(out uint pid);
 
-                                            if (!isSystem && pid == 0)
+                                            if (!isSystem && (pidResult < 0 || pid == 0))
                                                 continue;
 
                                             uint key = isSystem ? 0u : pid;
-                                            simpleVol.GetMasterVolume(out float vol);
-                                            simpleVol.GetMute(out bool muted);
+                                            if (simpleVol.GetMasterVolume(out float vol) != 0 || simpleVol.GetMute(out bool muted) != 0)
+                                                continue;
 
                                             float peak = 0f;
                                             if (ctrl is IAudioMeterInformation meter)
@@ -1504,8 +1515,13 @@ public sealed class AudioManager : IDisposable
                 var (key, meter) = _sessionMeters[i];
                 try
                 {
-                    if (meter.GetPeakValue(out float peak) != 0 || peak <= 0.001f)
+                    if (meter.GetPeakValue(out float peak) != 0)
+                    {
+                        _sessionMeters.RemoveAt(i--);
+                        ReleaseAcquired(meter);
                         continue;
+                    }
+                    if (peak <= 0.001f) continue;
 
                     if (targetPeaks.TryGetValue(key, out float existing))
                     {
@@ -1517,7 +1533,11 @@ public sealed class AudioManager : IDisposable
                         targetPeaks[key] = peak;
                     }
                 }
-                catch { }
+                catch
+                {
+                    _sessionMeters.RemoveAt(i--);
+                    ReleaseAcquired(meter);
+                }
             }
         }
     }
@@ -1569,7 +1589,10 @@ public sealed class AudioManager : IDisposable
                 {
                     Guid iid = IID_IAudioSessionManager2;
                     if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out object mgrObj) != 0 || mgrObj is not IAudioSessionManager2 mgr)
+                    {
+                        ReleaseAcquired(mgrObj);
                         continue;
+                    }
 
                     try
                     {
@@ -1590,8 +1613,12 @@ public sealed class AudioManager : IDisposable
                                     if (ctrl is not IAudioSessionControl2 ctrl2 || ctrl is not ISimpleAudioVolume simpleVol)
                                         continue;
 
+                                    if (ctrl.GetState(out AudioSessionState state) != 0 || state == AudioSessionState.Expired)
+                                        continue;
                                     bool isSys = ctrl2.IsSystemSoundsSession() == 0;
-                                    ctrl2.GetProcessId(out uint sessionPid);
+                                    int pidResult = ctrl2.GetProcessId(out uint sessionPid);
+                                    if (!isSys && (pidResult < 0 || sessionPid == 0))
+                                        continue;
 
                                     if ((isSystemSounds && isSys) || (!isSystemSounds && !isSys && sessionPid == pid))
                                     {
@@ -1670,7 +1697,12 @@ public sealed class AudioManager : IDisposable
                 _openedAt = Environment.TickCount64;
             }
 
-            if (_endpoint != null) WriteScalar(_endpoint, percent);
+            if (_endpoint != null)
+            {
+                WriteScalar(_endpoint, percent);
+                // A disconnected endpoint must not remain cached for the next write.
+                if (_endpoint.GetMasterVolumeLevelScalar(out _) < 0) Reset();
+            }
             Guid context = Guid.Empty;
             foreach (var session in _sessions)
                 if (session.SetMasterVolume(percent / 100f, ref context) < 0) _current = null;
@@ -1697,6 +1729,19 @@ public sealed class AudioManager : IDisposable
     #region Helpers & Cache Management
 
     private readonly record struct CachedProcessInfo(string Name, string AppKey, ImageSource? Icon);
+
+    // Caller holds _cacheLock. Evict one entry only; no ordering guarantee is required.
+    private static void StoreBounded<TKey, TValue>(Dictionary<TKey, TValue> cache,
+        TKey key, TValue value, int capacity) where TKey : notnull
+    {
+        if (!cache.ContainsKey(key) && cache.Count >= capacity)
+        {
+            TKey victim = cache.Keys.First();
+            cache.Remove(victim);
+        }
+        cache[key] = value;
+    }
+
 
     private static bool IsSafeLocalPath(string? path) =>
         !string.IsNullOrWhiteSpace(path)
@@ -1761,9 +1806,7 @@ public sealed class AudioManager : IDisposable
 
         lock (_cacheLock)
         {
-            if (_processCache.Count >= MaxProcessCacheEntries)
-                _processCache.Clear();
-            _processCache[pid] = new CachedProcessInfo(name, normalizedKey, icon);
+            StoreBounded(_processCache, pid, new CachedProcessInfo(name, normalizedKey, icon), MaxProcessCacheEntries);
         }
 
         return (name, normalizedKey, icon);
@@ -1827,9 +1870,7 @@ public sealed class AudioManager : IDisposable
 
         lock (_cacheLock)
         {
-            if (_iconCache.Count >= MaxIconCacheEntries)
-                _iconCache.Clear();
-            _iconCache[exePath] = icon;
+            StoreBounded(_iconCache, exePath, icon, MaxIconCacheEntries);
         }
 
         return icon;

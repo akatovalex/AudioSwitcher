@@ -33,6 +33,7 @@ public static class SettingsStore
             if (data == null)
                 return new AppSettings();
 
+            data.MiniHeight = LayoutOrder.ValidMiniHeight(data.MiniHeight);
             data.LastTab = data.LastTab is "Mixer" or "Output" or "Input" ? data.LastTab : "Mixer";
             data.UiScale = double.IsFinite(data.UiScale)
                 ? Math.Clamp(Math.Round(data.UiScale, 2), 0.8, 1.8)

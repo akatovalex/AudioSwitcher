@@ -360,6 +360,9 @@ public sealed class AppSessionVm : INotifyPropertyChanged
         UpdateFromSystem(snap);
     }
 
+    public bool MatchesSession(AppSessionSnapshot snap) =>
+        ProcessId == snap.ProcessId && AppKey == snap.AppKey && IsSystemSounds == snap.IsSystemSounds;
+
     public void UpdateFromSystem(AppSessionSnapshot snap)
     {
         _suppressCallback = true;
@@ -388,7 +391,8 @@ public sealed class AppSessionVm : INotifyPropertyChanged
         if (next < 0.01)
             next = 0.0;
 
-        if (Math.Abs(_peakLevel - next) < 0.004)
+        if (Math.Abs(_peakLevel - next) < 0.004 && (next == 0) == (_peakLevel == 0)
+            && (next > 0.015) == IsPlayingAudio)
             return;
 
         bool wasPlaying = IsPlayingAudio;

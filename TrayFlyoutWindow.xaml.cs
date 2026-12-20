@@ -61,15 +61,14 @@ public partial class TrayFlyoutWindow : Window
         TrayAppsList.ItemsSource = _apps;
         TrayHiddenAppsList.ItemsSource = _hiddenApps;
 
-        _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
+        _refreshTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(850) };
         _refreshTimer.Tick += (_, _) =>
         {
             if (!IsVisible || Mouse.LeftButton == MouseButtonState.Pressed || _isContextMenuOpen || _controller.VolumeBusy) return;
-            if (_mode == TrayFlyoutMode.Mixer) RefreshContent(reposition: false);
-            else if (_controller.AudioManagerInstance is { } audio) RefreshMixer(audio);
+            if (_controller.AudioManagerInstance is { } audio) RefreshMixer(audio);
         };
 
-        _meterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
+        _meterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(75) };
         _meterTimer.Tick += (_, _) => UpdateMeters();
     }
 
@@ -107,8 +106,8 @@ public partial class TrayFlyoutWindow : Window
 
         RefreshContent(reposition: true);
 
+        if (IsVisible) return;
         Show();
-        PositionNearTray(_lastAnchorRect);
         QueueResize();
         Activate();
 
@@ -188,8 +187,9 @@ public partial class TrayFlyoutWindow : Window
         if (_mode != TrayFlyoutMode.Mixer)
             RefreshAudioDevices(audio);
 
-        if (reposition || (IsVisible && _lastAnchorRect.HasValue && !_isDraggingItem && !_controller.VolumeBusy))
-            PositionNearTray(_lastAnchorRect);
+        if (!IsVisible && reposition) PositionNearTray(_lastAnchorRect);
+        else if (reposition || (_lastAnchorRect.HasValue && !_isDraggingItem && !_controller.VolumeBusy))
+            QueueResize();
     }
 
     private void UpdateMeters()
@@ -199,9 +199,9 @@ public partial class TrayFlyoutWindow : Window
             return;
 
         // 1. Живой уровень микрофона
-        if (TrayMicSection.Visibility == Visibility.Visible && _micDeviceId != null)
+        if (TrayMicSection.Visibility == Visibility.Visible)
         {
-            float rawMic = (_micMuted || _micPercent <= 0)
+            float rawMic = (_micDeviceId == null || _micMuted || _micPercent <= 0)
                 ? 0f
                 : audio.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
             _micPeak = SmoothPeak(_micPeak, rawMic);
@@ -335,20 +335,34 @@ public partial class TrayFlyoutWindow : Window
 
     private void SyncAppCollection(ObservableCollection<AppSessionVm> target, List<AppSessionSnapshot> snapshots)
     {
-        var aliveKeys = new HashSet<uint>(snapshots.Count);
+        // Most refreshes keep the same membership and order.
+        if (target.Count == snapshots.Count)
+        {
+            bool sameOrder = true;
+            for (int i = 0; i < snapshots.Count; i++)
+                if (!target[i].MatchesSession(snapshots[i])) { sameOrder = false; break; }
+            if (sameOrder)
+            {
+                for (int i = 0; i < snapshots.Count; i++)
+                    target[i].UpdateFromSystem(snapshots[i]);
+                return;
+            }
+        }
+
+        var aliveKeys = new HashSet<(uint, string, bool)>(snapshots.Count);
         for (int i = 0; i < snapshots.Count; i++)
-            aliveKeys.Add(snapshots[i].ProcessId);
+            aliveKeys.Add((snapshots[i].ProcessId, snapshots[i].AppKey, snapshots[i].IsSystemSounds));
 
         for (int i = target.Count - 1; i >= 0; i--)
         {
-            if (!aliveKeys.Contains(target[i].ProcessId))
+            if (!aliveKeys.Contains((target[i].ProcessId, target[i].AppKey, target[i].IsSystemSounds)))
                 target.RemoveAt(i);
         }
 
         for (int i = 0; i < snapshots.Count; i++)
         {
             var snap = snapshots[i];
-            var existing = target.FirstOrDefault(v => v.ProcessId == snap.ProcessId);
+            var existing = target.FirstOrDefault(v => v.MatchesSession(snap));
 
             if (existing != null)
             {
@@ -408,6 +422,8 @@ public partial class TrayFlyoutWindow : Window
             : ThemeManager.GetBrush("TextSubtleBrush");
     }
 
+    private string? _deviceListLanguage;
+
     private void RefreshAudioDevices(AudioManager audio)
     {
         var groups = audio.GetDeviceGroups(
@@ -415,11 +431,15 @@ public partial class TrayFlyoutWindow : Window
             _controller.Settings.Favorites,
             DeviceFlow == EDataFlow.eCapture ? _controller.Settings.CaptureOrder : _controller.Settings.RenderOrder);
 
-        TrayActiveDevicesList.ItemsSource = groups.Active;
+        bool languageChanged = _deviceListLanguage != _controller.Settings.Language;
+        _deviceListLanguage = _controller.Settings.Language;
+        bool activeChanged = languageChanged || TrayActiveDevicesList.ItemsSource is not IEnumerable<AudioDeviceInfo> active || !active.SequenceEqual(groups.Active);
+        if (activeChanged) TrayActiveDevicesList.ItemsSource = groups.Active;
         TrayNoActiveDevicesText.Visibility = groups.Active.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
 
-        TrayOtherDisabledList.ItemsSource = groups.Disabled;
+        bool disabledChanged = languageChanged || TrayOtherDisabledList.ItemsSource is not IEnumerable<AudioDeviceInfo> disabled || !disabled.SequenceEqual(groups.Disabled);
+        if (disabledChanged) TrayOtherDisabledList.ItemsSource = groups.Disabled;
         TrayDisabledExpander.Visibility = groups.Disabled.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TrayDisabledHeaderText.Text = Loc.Instance.FormatDisabledHeader(groups.Disabled.Count);
     }
@@ -462,8 +482,6 @@ public partial class TrayFlyoutWindow : Window
         MonitorHeight = workDip.Height;
         double targetH = MeasureTabHeight(targetW, maxH);
 
-        Width = targetW;
-        Height = targetH;
 
         double anchorXDip = anchorPx.X / dpiScale;
         double anchorYDip = anchorPx.Y / dpiScale;
@@ -474,6 +492,19 @@ public partial class TrayFlyoutWindow : Window
             ? workDip.Top + 4
             : Math.Max(workDip.Top + 4, workDip.Bottom - targetH - 4);
 
+        // Apply new position and size in a single native operation.
+        if (IsVisible && new WindowInteropHelper(this).Handle is var hwnd && hwnd != IntPtr.Zero)
+        {
+            var pixels = LayoutOrder.VerticalPixels(top, targetH, dpiScale);
+            int x = (int)Math.Round(left * dpiScale);
+            int w = (int)Math.Round(targetW * dpiScale);
+            if (GetWindowRect(hwnd, out var rect) && rect.Left == x && rect.Right == x+w &&
+                rect.Top == pixels.Top && rect.Bottom == pixels.Bottom) return;
+            if (SetWindowPos(hwnd, IntPtr.Zero, x, pixels.Top, w, pixels.Bottom - pixels.Top,
+                0x0004 | 0x0010 | 0x0100)) return;
+        }
+        Width = targetW;
+        Height = targetH;
         Left = left;
         Top = top;
     }
@@ -537,7 +568,7 @@ public partial class TrayFlyoutWindow : Window
     {
         if (_resizeQueued || !IsVisible) return;
         _resizeQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
         {
             _resizeQueued = false;
             if (IsVisible) PositionNearTray(_lastAnchorRect);
@@ -955,6 +986,12 @@ public partial class TrayFlyoutWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);

@@ -12,7 +12,7 @@ public enum DeviceStatus
     NotPresent
 }
 
-public sealed class AudioDeviceInfo
+public sealed record AudioDeviceInfo
 {
     public required string Id { get; init; }
     public required string Title { get; init; }
@@ -73,8 +73,15 @@ public sealed class AppSettings
     public string Theme { get; set; } = "Auto";
     public string IconStyle { get; set; } = "Ring";
     public string Language { get; set; } = "RU";
-    public bool ReverseOrder { get; set; } = true;
+    public bool ReverseOrder { get; set; }
     public bool DeviceMenu { get; set; }
+    public bool DoubleClickMaximize { get; set; }
+    public bool DoubleClickTray { get; set; } = true;
+    public bool ShowMiniButton { get; set; } = true;
+    public bool MiniPlayer { get; set; }
+    public double? MiniHeight { get; set; }
+    public bool MediaCommands { get; set; } = true;
+    public bool DoubleClickTracks { get; set; }
     public bool AlwaysOnTop { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);

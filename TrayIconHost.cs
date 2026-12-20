@@ -15,6 +15,7 @@ public sealed class TrayIconHost : IDisposable
     private const uint WM_SETTINGCHANGE = 0x001A;
     private const uint WM_DISPLAYCHANGE = 0x007E;
     private const uint WM_MOUSEMOVE = 0x0200;
+    private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_LBUTTONUP = 0x0202;
     private const uint WM_LBUTTONDBLCLK = 0x0203;
     private const uint WM_RBUTTONUP = 0x0205;
@@ -58,16 +59,20 @@ public sealed class TrayIconHost : IDisposable
     private Color _lastMicDotColor;
     private uint _hookThreadId;
     private IntPtr _mouseHookHandle;
-    private long _lastDoubleClickTick;
+    private bool _suppressDoubleClickUp;
     private long _lastRectRefreshTick;
     private string _currentTip = "AudioSwitch";
     private volatile bool _disposed;
+    private bool _iconRegistered;
+    private long _lastRegistrationAttempt;
 
     public event Action? LeftClick;
     public event Action? RightClick;
-    public event Action? MiddleOrDoubleClick;
+    public event Action? MiddleClick;
+    public event Action? DoubleClick;
     public event Action<int>? WheelSteps;
     public event Action? SystemThemeOrWallpaperChanged;
+    public event Action? ExplorerRestarted;
 
     internal TrayIconHost(Dispatcher dispatcher, IconKind kind)
     {
@@ -127,7 +132,7 @@ public sealed class TrayIconHost : IDisposable
                            || _lastShowMicDot != showMicDot
                            || (showMicDot && _lastMicDotColor != micDotColor);
 
-        if (!tipChanged && !iconChanged)
+        if (!tipChanged && !iconChanged && _iconRegistered)
             return;
 
         IntPtr oldIcon = IntPtr.Zero;
@@ -158,7 +163,10 @@ public sealed class TrayIconHost : IDisposable
         data.uFlags = flags;
         data.hIcon = _hIcon;
         data.szTip = _currentTip;
-        Shell_NotifyIcon(NIM_MODIFY, ref data);
+        if (_iconRegistered && !Shell_NotifyIcon(NIM_MODIFY, ref data))
+            _iconRegistered = false;
+        if (!_iconRegistered && Environment.TickCount64 - _lastRegistrationAttempt >= 1000)
+            AddIcon();
 
         if (oldIcon != IntPtr.Zero)
             DestroyIcon(oldIcon);
@@ -220,7 +228,9 @@ public sealed class TrayIconHost : IDisposable
         data.uCallbackMessage = WM_APP_TRAY;
         data.hIcon = _hIcon;
         data.szTip = _currentTip;
-        Shell_NotifyIcon(NIM_ADD, ref data);
+        _lastRegistrationAttempt = Environment.TickCount64;
+        _iconRegistered = Shell_NotifyIcon(NIM_ADD, ref data);
+        if (!_iconRegistered) return;
 
         data.uFlags = 0;
         data.uTimeoutOrVersion = NOTIFYICON_VERSION;
@@ -240,8 +250,10 @@ public sealed class TrayIconHost : IDisposable
 
         if (_taskbarCreatedMsg != 0 && uMsg == _taskbarCreatedMsg)
         {
+            _iconRegistered = false;
             AddIcon();
             RefreshCachedIconRect(force: true);
+            ExplorerRestarted?.Invoke();
             handled = true;
             return IntPtr.Zero;
         }
@@ -268,15 +280,21 @@ public sealed class TrayIconHost : IDisposable
                     handled = true;
                     break;
 
+                case WM_LBUTTONDOWN:
+                    _suppressDoubleClickUp = false;
+                    handled = true;
+                    break;
+
                 case WM_LBUTTONDBLCLK:
-                    _lastDoubleClickTick = Environment.TickCount64;
-                    MiddleOrDoubleClick?.Invoke();
+                    _suppressDoubleClickUp = true;
+                    DoubleClick?.Invoke();
                     handled = true;
                     break;
 
                 case WM_LBUTTONUP:
-                    if (Environment.TickCount64 - _lastDoubleClickTick > 280)
+                    if (!_suppressDoubleClickUp)
                         LeftClick?.Invoke();
+                    _suppressDoubleClickUp = false;
                     handled = true;
                     break;
 
@@ -286,7 +304,7 @@ public sealed class TrayIconHost : IDisposable
                     break;
 
                 case WM_MBUTTONUP:
-                    MiddleOrDoubleClick?.Invoke();
+                    MiddleClick?.Invoke();
                     handled = true;
                     break;
             }

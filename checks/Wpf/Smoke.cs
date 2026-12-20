@@ -7,7 +7,7 @@ using System.Windows.Threading;
 internal static class Smoke
 {
     [STAThread]
-    public static void Main()
+    public static void Main(string[] args)
     {
         // Load compiled XAML and templates without starting the audio service or mouse hook.
         var app = new App(startRuntime: false);
@@ -20,8 +20,8 @@ internal static class Smoke
             foreach (var window in new Window[] { main, flyout })
             {
                 var root = (FrameworkElement)window.Content;
-                root.Measure(new Size(358, 600));
-                root.Arrange(new Rect(0, 0, 358, 600));
+                root.Measure(new Size(window.Width, 600));
+                root.Arrange(new Rect(0, 0, window.Width, 600));
             }
             var popup = (Popup)main.FindName("SettingsPopup");
             popup.Child.Measure(new Size(300, 700));
@@ -36,10 +36,77 @@ internal static class Smoke
                 throw new InvalidOperationException("Incomplete icon picker.");
             if (flyout.FindName("TrayFooter") == null || main.Icon == null)
                 throw new InvalidOperationException("Missing tray footer or application icon.");
+            if (main.ResizeMode != ResizeMode.CanResize || main.AllowsTransparency ||
+                System.Windows.Shell.WindowChrome.GetWindowChrome(main) == null ||
+                main.FindName("MaximizeButton") is not Button)
+                throw new InvalidOperationException("Resizable shell window is incomplete.");
+            var contentGrid = (Grid)main.FindName("RootContentGrid");
+            var frame = (FrameworkElement)main.Content;
+            frame.Measure(new Size(900, 700));
+            frame.Arrange(new Rect(0, 0, 900, 700));
+            if (contentGrid.ActualWidth > contentGrid.MaxWidth + 1)
+                throw new InvalidOperationException("Wide window stretches compact content.");
+            if (main.CanDragFrom(main.MasterSlider) || main.CanDragFrom(main.PinButton) ||
+                main.CanDragFrom(main.MiniToggle) || main.CanDragFrom(main.WindowResizeThumb) ||
+                !main.CanDragFrom(main.AudioBody) || !main.CanDragFrom(main.MasterDeviceName))
+                throw new InvalidOperationException("Window drag target classification failed.");
+            if (main.Settings.ReverseOrder || main.MasterSlider.RailHeight != 7 ||
+                main.MainMicSlider.RailHeight != 3.5 || flyout.TrayMasterSlider.RailHeight != 7)
+                throw new InvalidOperationException("Incorrect layout defaults or slider metrics.");
             CheckTabSizing(main, flyout);
+            CheckMiniAndMedia(main);
+            if (args is ["--screenshots", var path]) Screenshots.Write(path);
             Console.WriteLine("WPF windows, settings, icons and scale template loaded.");
         }
         finally { ThemeManager.Shutdown(); }
+    }
+
+    // Exercise production settings application without sending system media commands.
+    private static void CheckMiniAndMedia(MainWindow main)
+    {
+        static FrameworkElement Element(MainWindow window, string name) =>
+            (FrameworkElement)window.FindName(name);
+        var settings = main.Settings;
+        if (!settings.MediaCommands || settings.DoubleClickTracks || !settings.ShowMiniButton || settings.MiniPlayer || settings.DoubleClickMaximize || !settings.DoubleClickTray)
+            throw new InvalidOperationException("Unexpected defaults for new settings.");
+        settings.LastTab = "Input";
+        main.ApplyTabSelection("Input");
+        settings.MiniPlayer = true;
+        main.ApplyNewSettings();
+        foreach (var name in new[] { "NavigationPills", "MixerView", "DevicesView", "MainMicSection" })
+            if (Element(main, name).Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Mini player exposes " + name);
+        foreach (var name in new[] { "MasterCard", "MiniDevicesButton" })
+            if (Element(main, name).Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Mini player missing " + name);
+        if (main.Width != 256 || main.MaximizeButton.Visibility != Visibility.Collapsed ||
+            main.MiniToggle.Visibility != Visibility.Visible || main.MasterActions.HorizontalAlignment != HorizontalAlignment.Center)
+            throw new InvalidOperationException("Mini controls did not compact.");
+        var media = (StackPanel)Element(main, "MediaButtons");
+        if (!media.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(new[] { "177", "179", "176" }))
+            throw new InvalidOperationException("Unexpected media command layout.");
+        settings.MediaCommands = false;
+        main.ApplyNewSettings();
+        if (media.Visibility != Visibility.Collapsed || Element(main, "TrackGuardCheck").IsEnabled)
+            throw new InvalidOperationException("Media settings not applied.");
+        settings.MediaCommands = true;
+        settings.MiniPlayer = false;
+        main.ApplyNewSettings();
+        if (media.Visibility != Visibility.Visible || !Element(main, "TrackGuardCheck").IsEnabled ||
+            Element(main, "NavigationPills").Visibility != Visibility.Visible ||
+            Element(main, "MiniDevicesButton").Visibility != Visibility.Collapsed ||
+            Element(main, "MasterCard").Visibility != Visibility.Collapsed ||
+            Element(main, "DevicesView").Visibility != Visibility.Visible ||
+            ((RadioButton)Element(main, "TabInput")).IsChecked != true)
+            throw new InvalidOperationException("Input tab or media controls not restored.");
+        settings.MiniPlayer = true;
+        main.ApplyNewSettings();
+        settings.ShowMiniButton = false;
+        main.ApplyNewSettings();
+        if (main.Width != 384 || settings.MiniPlayer || main.MiniToggle.Visibility != Visibility.Collapsed ||
+            main.NavHost.Visibility != Visibility.Visible || main.TabInput.IsChecked != true)
+            throw new InvalidOperationException("Disabling mini mode lost the previous tab.");
+        Console.WriteLine("Mini player and media settings verified.");
     }
 
     // Use the actual data templates without needing sound hardware on the runner.
@@ -85,6 +152,7 @@ internal static class Smoke
         foreach (var reverse in new[] { false, true })
         {
             main.Settings.ReverseOrder = reverse;
+            main.DisabledExpander.IsExpanded = false;
             main.ApplyTabSelection("Mixer");
             double small = main.MeasureTabHeight(1000);
             Arrange(main, main.Width, small);

@@ -18,6 +18,7 @@ public partial class App : Application
     private ManualResetEventSlim? _stopListener;
     private Thread? _activationThread;
     private MainWindow? _mainWindow;
+    private CancellationTokenSource? _deviceListener;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -46,7 +47,9 @@ public partial class App : Application
             Shutdown(result);
             return;
         }
-        bool startInTray = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
+        string? outputId = DeviceJumpList.Parse(e.Args);
+        if (e.Args.Contains(DeviceJumpList.Switch) && outputId == null) { Shutdown(2); return; }
+        bool startInTray = outputId != null || e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
 
         _instanceMutex = new Mutex(false, MutexName);
         bool acquired;
@@ -61,16 +64,32 @@ public partial class App : Application
 
         if (!acquired)
         {
-            try
+            if (outputId != null)
             {
-                using var existingEvent = EventWaitHandle.OpenExisting(ActivateEventName);
-                existingEvent.Set();
+                bool sent = DeviceJumpList.Send(outputId);
+                _instanceMutex.Dispose();
+                _instanceMutex = null;
+                Shutdown(sent ? 0 : 1);
+                return;
             }
-            catch { }
+            bool activated = false;
+            // The primary instance may own the mutex before creating its event.
+            for (int attempt = 0; attempt < 40; attempt++)
+            {
+                try
+                {
+                    using var existingEvent = EventWaitHandle.OpenExisting(ActivateEventName);
+                    activated = existingEvent.Set();
+                    if (activated) break;
+                }
+                catch (WaitHandleCannotBeOpenedException) { }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceWarning(ex.Message); break; }
+                Thread.Sleep(50);
+            }
 
             _instanceMutex.Dispose();
             _instanceMutex = null;
-            Shutdown();
+            Shutdown(activated ? 0 : 1);
             return;
         }
 
@@ -90,6 +109,11 @@ public partial class App : Application
         _mainWindow = new MainWindow(settings);
         MainWindow = _mainWindow;
         _mainWindow.InitializeRuntime();
+        _deviceListener = new CancellationTokenSource();
+        _ = DeviceJumpList.ListenAsync(id => {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(() => _mainWindow?.SelectJumpOutput(id));
+        }, _deviceListener.Token);
+        if (outputId != null) _mainWindow.SelectJumpOutput(outputId);
 
         if (!startInTray)
             _mainWindow.ShowMainWindow();
@@ -113,6 +137,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _deviceListener?.Cancel();
+        _deviceListener?.Dispose();
         try { _stopListener?.Set(); } catch { }
         if (_activationThread == null || _activationThread.Join(500))
         {

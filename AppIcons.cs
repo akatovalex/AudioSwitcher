@@ -30,7 +30,6 @@ internal static class AppIcons
     internal static ImageSource Image(IconKind kind, Color ink, int size = 40,
         int percent = 72, bool muted = false, bool mic = false, bool preview = false)
     {
-        if (kind == IconKind.Classic && !preview) return IconAssets.CreateMegaphoneImageSource();
         var pixels = Pixels(kind, size, percent, muted, IconAssets.GetAccentColor(), ink, mic, IconAssets.GetMicColor());
         var image = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, pixels, size * 4);
         image.Freeze();
