@@ -665,7 +665,7 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="Expander">
                             <StackPanel>
-                                <ToggleButton Height="28" IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                <ToggleButton HorizontalAlignment="Left" Height="28" IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                                               Cursor="Hand"
                                               Background="Transparent"
                                               BorderThickness="0">
@@ -730,7 +730,9 @@
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="9"
                                     Padding="{TemplateBinding Padding}">
-                                <StackPanel IsItemsHost="True"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel IsItemsHost="True"/>
+                                </ScrollViewer>
                             </Border>
                         </ControlTemplate>
                     </Setter.Value>
@@ -767,6 +769,12 @@
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="Tag" Value="ShowMain">
+                                    <Setter TargetName="CommandPath" Property="Data" Value="M3,4H21V20H3Z M3,9H21"/>
+                                </Trigger>
+                                <Trigger Property="Tag" Value="Exit">
+                                    <Setter TargetName="CommandPath" Property="Data" Value="M12,2V12 M6,5A9,9 0 1 0 18,5"/>
+                                </Trigger>
                                 <Trigger Property="Tag" Value="DeviceSettings">
                                     <Setter TargetName="CommandPath" Property="Data" Value="M13,3H21V11 M21,3L10,14 M9,4H3V21H20V15"/>
                                 </Trigger>

@@ -52,6 +52,9 @@ internal readonly record struct LayoutOrder(int Bar, int Speaker, int Microphone
     internal static (int X, int Y) ScreenPoint(long packed) =>
         (unchecked((short)packed), unchecked((short)(packed >> 16)));
 
+    internal static bool FitsSecondary(double free, double extra) =>
+        extra <= 0 || free >= extra + 44;
+
     internal static double? ValidMiniHeight(double? height) =>
         height is double h && double.IsFinite(h) && h >= 150 && h <= 2000 ? h : null;
 

@@ -659,38 +659,8 @@
                                        FontWeight="SemiBold"
                                        VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis"/>
-                            <Button x:Name="TrayMasterLoudnessBtn"
-                                    Grid.Column="2"
-                                    Width="22" Height="22"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Cursor="Hand"
-                                    Click="MasterLoudness_Click"
-                                    Margin="4,0,2,0"
-                                    VerticalAlignment="Center">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverSurfaceBrush}"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Button.Template>
-                                <Viewbox Width="12" Height="12">
-                                    <Path x:Name="TrayMasterLoudnessPath"
-                                          Data="M 3,15 L 3,9 M 7.5,19 L 7.5,5 M 12,21 L 12,3 M 16.5,17 L 16.5,7 M 21,15 L 21,9"
-                                          Stroke="{DynamicResource TextSubtleBrush}"
-                                          StrokeThickness="2.1"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"/>
-                                </Viewbox>
-                            </Button>
                             <TextBlock x:Name="TrayMasterPercentText"
-                                       Grid.Column="3"
+                                       Grid.Column="2"
                                        Text="0%"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        FontSize="11.5"
@@ -745,6 +715,39 @@
                                         ValueChanged="MasterSlider_ValueChanged"/>
                             </Grid>
                         </Grid>
+                        <DockPanel Margin="0,3,0,0">
+                            <Button x:Name="TrayMasterLoudnessBtn"
+                                    DockPanel.Dock="Right"
+                                    Width="22" Height="22"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Cursor="Hand"
+                                    Click="MasterLoudness_Click"
+                                    Margin="4,0,2,0"
+                                    VerticalAlignment="Center">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverSurfaceBrush}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                                <Viewbox Width="12" Height="12">
+                                    <Path x:Name="TrayMasterLoudnessPath"
+                                          Data="M 3,15 L 3,9 M 7.5,19 L 7.5,5 M 12,21 L 12,3 M 16.5,17 L 16.5,7 M 21,15 L 21,9"
+                                          Stroke="{DynamicResource TextSubtleBrush}"
+                                          StrokeThickness="2.1"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"/>
+                                </Viewbox>
+                            </Button>
+                            <local:MediaStrip x:Name="TrayMedia"/>
+                        </DockPanel>
                     </StackPanel>
                 </Border>
                 <ScrollViewer Grid.Row="2" Visibility="Collapsed" x:Name="DeviceScroll" VerticalScrollBarVisibility="Auto">

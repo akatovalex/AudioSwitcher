@@ -69,7 +69,7 @@ public sealed class TrayIconHost : IDisposable
     public event Action? LeftClick;
     public event Action? RightClick;
     public event Action? MiddleClick;
-    public event Action? DoubleClick;
+
     public event Action<int>? WheelSteps;
     public event Action? SystemThemeOrWallpaperChanged;
     public event Action? ExplorerRestarted;
@@ -287,7 +287,7 @@ public sealed class TrayIconHost : IDisposable
 
                 case WM_LBUTTONDBLCLK:
                     _suppressDoubleClickUp = true;
-                    DoubleClick?.Invoke();
+                    // Do not turn a double click into two toggles.
                     handled = true;
                     break;
 

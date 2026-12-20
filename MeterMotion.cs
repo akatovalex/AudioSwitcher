@@ -1,0 +1,22 @@
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+
+namespace AudioSwitch;
+
+internal static class MeterMotion
+{
+    // Interpolate between endpoint samples on the compositor, without making
+    // a Core Audio call on every frame. Never stack animation clocks.
+    public static void Show(ScaleTransform meter, double level)
+    {
+        var from = meter.ScaleX;
+        meter.ScaleX = level;
+        if (Math.Abs(from - level) < .002)
+        {
+            if (meter.HasAnimatedProperties) meter.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            return;
+        }
+        meter.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(
+            from, level, TimeSpan.FromMilliseconds(72)) { FillBehavior = FillBehavior.Stop });
+    }
+}

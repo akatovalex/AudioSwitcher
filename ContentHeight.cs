@@ -17,7 +17,7 @@ internal static class ContentHeight
         return rows;
     }
 
-    internal static double Measure(Border frame, Grid body, FrameworkElement list,
+    internal static double Measure(Border frame, FrameworkElement body, FrameworkElement list,
         FrameworkElement? heading, FrameworkElement speaker, FrameworkElement microphone,
         double width, double scale, double min, double max, double barHeight = 0,
         FrameworkElement? footer = null, double? deviceHeight = null)

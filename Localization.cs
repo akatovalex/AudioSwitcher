@@ -25,13 +25,21 @@ public sealed class Loc : INotifyPropertyChanged
         LanguageChanged?.Invoke();
     }
 
+    public string MediaArtwork => _isEn ? "Show album art" : "Показывать обложку";
+    public string QuickMenu => _isEn ? "Right-click tray menu" : "Краткое меню по ПКМ";
+    public string ShowMain => _isEn ? "Open window" : "Развернуть";
+    public string MediaPlay => _isEn ? "Play" : "Воспроизвести";
+    public string MediaPause => _isEn ? "Pause" : "Пауза";
+    public string AppearanceGroup => _isEn ? "Appearance" : "Оформление";
+    public string WindowGroup => _isEn ? "Window" : "Окно";
+    public string MediaGroup => _isEn ? "Playback" : "Воспроизведение";
+    public string TrayGroup => _isEn ? "Tray and startup" : "Трей и запуск";
+    public string AudioGroup => _isEn ? "Sound devices" : "Звуковые устройства";
     public string MiniButton => _isEn ? "Show mini player button" : "Кнопка мини-плеера";
     public string MiniOpen => _isEn ? "Mini player" : "Мини-плеер";
     public string MiniClose => _isEn ? "Back to full view" : "Вернуться к вкладкам";
     public string Outputs => _isEn ? "Output" : "Вывод";
-    public string TrayDouble => _isEn ? "Double-click tray icon to open mixer" : "Открывать микшер двойным кликом по значку в трее";
     public string MediaKeys => _isEn ? "Media controls" : "Команды мультимедиа";
-    public string GuardTracks => _isEn ? "Double-click to change tracks" : "Переключение треков двойным нажатием";
     public string PrevTrack => _isEn ? "Previous track" : "Предыдущий трек";
     public string NextTrack => _isEn ? "Next track" : "Следующий трек";
     public string TabMixer => _isEn ? "Mixer" : "Микшер";

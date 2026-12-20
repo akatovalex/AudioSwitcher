@@ -24,7 +24,17 @@ internal static class Screenshots
             new(new AppSessionSnapshot(id, title, title, volume, false, false, id == 1,
                 false, null, null, null, .25f), (_, _) => { });
 
+        var cover = new DrawingGroup();
+        using (var dc = cover.Open())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(36,29,91), Color.FromRgb(250,129,106), 65), null, new Rect(0,0,40,40));
+            dc.DrawEllipse(Brushes.PeachPuff, null, new Point(27,14), 6,6);
+            dc.DrawGeometry(Brushes.MidnightBlue, null, Geometry.Parse("M0,26 L9,19 21,27 31,22 40,26 40,40 0,40Z"));
+        }
+        var image = new DrawingImage(cover);
         main.ApplyTabSelection("Mixer");
+        main.MediaButtons.Display("Сумерки", "Аудио · демо", true, image);
+        tray.TrayMedia.Display("Сумерки", "Аудио · демо", true, image);
         main.MasterDeviceName.Text = "Наушники · USB Audio";
         main.MasterSlider.Value = 64;
         main.MasterPercentText.Text = "64%";

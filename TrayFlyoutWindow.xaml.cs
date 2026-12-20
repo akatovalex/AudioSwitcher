@@ -58,6 +58,7 @@ public partial class TrayFlyoutWindow : Window
     {
         _controller = controller;
         InitializeComponent();
+        TrayMedia.Configure(_controller.Media, _controller.Settings);
         TrayAppsList.ItemsSource = _apps;
         TrayHiddenAppsList.ItemsSource = _hiddenApps;
 
@@ -69,11 +70,17 @@ public partial class TrayFlyoutWindow : Window
         };
 
         _meterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(75) };
-        _meterTimer.Tick += (_, _) => UpdateMeters();
+        _meterTimer.Tick += (_, _) => { if (Mouse.Captured is not VolumeSlider) UpdateMeters(); };
     }
 
     private EDataFlow DeviceFlow => _mode == TrayFlyoutMode.Microphones
         ? EDataFlow.eCapture : EDataFlow.eRender;
+
+    internal void ApplyMediaSettings()
+    {
+        TrayMedia.Configure(_controller.Media, _controller.Settings);
+        QueueResize();
+    }
 
     private void TrayTab_Checked(object sender, RoutedEventArgs e)
     {
@@ -205,7 +212,7 @@ public partial class TrayFlyoutWindow : Window
                 ? 0f
                 : audio.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
             _micPeak = SmoothPeak(_micPeak, rawMic);
-            TrayMicMeterTransform.ScaleX = _micPeak;
+            MeterMotion.Show(TrayMicMeterTransform, _micPeak);
             TrayMicCard.BorderBrush = _micPeak > 0.015
                 ? ThemeManager.GetBrush("CommsAccentBrush")
                 : ThemeManager.GetBrush("CardBorderBrush");
@@ -217,7 +224,7 @@ public partial class TrayFlyoutWindow : Window
             ? 0f
             : audio.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
-        TrayMasterMeterTransform.ScaleX = _masterPeak;
+        MeterMotion.Show(TrayMasterMeterTransform, _masterPeak);
         TrayMasterCard.BorderBrush = _masterPeak > 0.015
             ? ThemeManager.GetBrush("AccentSoftBorderBrush")
             : ThemeManager.GetBrush("CardBorderBrush");

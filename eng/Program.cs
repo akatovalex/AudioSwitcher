@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.2.6", branch = "release/" + version, tag = "v" + version;
+const string version = "1.2.7", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -67,6 +67,9 @@ try
             for (string? p=path; p!=null && p!=tree; p=Path.GetDirectoryName(p))
                 if ((File.Exists(p) || Directory.Exists(p)) && File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint))
                     throw new IOException("Linked path: "+p);
+            // A committed README may be customized independently of the app version.
+            if (f.path == "README.md" && Git(tree,"ls-files","--",f.path) == f.path &&
+                Git(tree,"diff","--cached","--name-only","--",f.path) == "") continue;
             if (File.Exists(path) && !f.accept.Contains(Hash(path)))
                 throw new InvalidDataException("Unexpected source version. Review "+path);
         }

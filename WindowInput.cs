@@ -30,9 +30,9 @@ public partial class MainWindow
         return false;
     }
 
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonDown(e);
+        base.OnPreviewMouseLeftButtonDown(e);
         if (e.Handled || _snapPressed || e.ClickCount != 1 || Mouse.Captured != null ||
             !CanDragFrom(e.OriginalSource as DependencyObject)) return;
         if (CaptureMouse())
@@ -56,8 +56,7 @@ public partial class MainWindow
         if (hwnd == IntPtr.Zero || Mouse.LeftButton != MouseButtonState.Pressed) return;
         SendMessageW(hwnd, 0x00A1, 2, GetMessagePos()); // WM_NCLBUTTONDOWN, HTCAPTION
         if (_isExplicitExit || !IsLoaded) return;
-        SaveWindowPosition();
-        SettingsStore.Save(_settings);
+        // WM_EXITSIZEMOVE records the final monitor and mode after the shell settles.
     }
 
     protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)

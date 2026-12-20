@@ -67,6 +67,11 @@ public sealed class FavoriteEntry
 public sealed class AppSettings
 {
     public int? WindowX { get; set; }
+    public int? MiniX { get; set; }
+    public int? MiniY { get; set; }
+    public bool NormalMaximized { get; set; }
+    public bool TrayQuickMenu { get; set; }
+    public bool MediaArtwork { get; set; } = true;
     public int? WindowY { get; set; }
     public string LastTab { get; set; } = "Mixer";
     public double UiScale { get; set; } = 1.0;
@@ -75,13 +80,10 @@ public sealed class AppSettings
     public string Language { get; set; } = "RU";
     public bool ReverseOrder { get; set; }
     public bool DeviceMenu { get; set; }
-    public bool DoubleClickMaximize { get; set; }
-    public bool DoubleClickTray { get; set; } = true;
     public bool ShowMiniButton { get; set; } = true;
     public bool MiniPlayer { get; set; }
     public double? MiniHeight { get; set; }
     public bool MediaCommands { get; set; } = true;
-    public bool DoubleClickTracks { get; set; }
     public bool AlwaysOnTop { get; set; } = false;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public Dictionary<string, FavoriteEntry> Favorites { get; set; } = new(StringComparer.OrdinalIgnoreCase);

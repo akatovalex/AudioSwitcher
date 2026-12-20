@@ -60,13 +60,8 @@ public sealed class VolumeSlider : Slider
         MoveTo(e.GetPosition(_track).X);
     }
 
-    protected override void OnPreviewMouseMove(MouseEventArgs e)
-    {
-        if (_dragging && IsMouseCaptured && _track != null)
-            MoveTo(e.GetPosition(_track).X);
-        base.OnPreviewMouseMove(e);
-    }
-
+    // Mouse input can arrive faster than display refresh. Keep only the latest
+    // physical position, and update the WPF track exactly once per rendered frame.
     private void RenderDrag(object? sender, EventArgs e)
     {
         if (!IsEnabled || !IsVisible || !IsMouseCaptured || Mouse.LeftButton != MouseButtonState.Pressed || _track == null)
@@ -79,8 +74,15 @@ public sealed class VolumeSlider : Slider
             if (_lastFrame == frame.RenderingTime) return;
             _lastFrame = frame.RenderingTime;
         }
-        MoveTo(Mouse.GetPosition(_track).X);
+        if (GetCursorPos(out var pixel))
+            MoveTo(_track.PointFromScreen(new Point(pixel.X, pixel.Y)).X);
+        else MoveTo(Mouse.GetPosition(_track).X);
     }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct CursorPoint { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
 
     private void MoveTo(double x)
     {

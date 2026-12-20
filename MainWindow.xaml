@@ -20,34 +20,13 @@
         StateChanged="Window_StateChanged"
         SizeChanged="Window_SizeChanged"
         Closing="Window_Closing"
-        PreviewMouseDown="Window_MediaPreviewMouseDown"
-        Deactivated="Window_MediaDeactivated">
+        PreviewMouseDown="Window_PreviewMouseDown">
 
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="4" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <Style x:Key="MediaIconBtnStyle" TargetType="Button" BasedOn="{StaticResource TopIconBtnStyle}">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverSurfaceBrush}"/>
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                            </Trigger>
-                            <Trigger Property="local:MainWindow.IsMediaArmed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBgBrush}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <!-- Карточка видимого приложения (перетаскивание строго за 3 полосы + вывод + скрыть + звезда) -->
         <DataTemplate x:Key="VisibleAppTemplate">
             <Border x:Name="AppCard"
@@ -655,12 +634,7 @@
                     </Grid>
                 </Border>
 
-                <Grid x:Name="AudioBody" Grid.Row="1" Margin="11,10,11,11">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
+                <local:PriorityBody x:Name="AudioBody" Grid.Row="1" Margin="11,10,11,11" Background="Transparent" ClipToBounds="True">
                     <!-- Общая громкость текущего устройства -->
                     <Border x:Name="MasterCard" PreviewMouseRightButtonUp="DeviceSettings_RightClick"
                             Grid.Row="0"
@@ -742,18 +716,14 @@
                                             ValueChanged="MasterSlider_ValueChanged"/>
                                 </Grid>
                             </Grid>
-                            <StackPanel x:Name="MasterActions" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,3,0,0">
-                                <Button x:Name="MasterLoudnessButton" Style="{StaticResource TopIconBtnStyle}" Click="MasterLoudness_Click" ToolTip="Тонокомпенсация">
+                            <DockPanel x:Name="MasterActions" Margin="0,3,0,0">
+                                <Button x:Name="MasterLoudnessButton" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="3,0,0,0" Style="{StaticResource TopIconBtnStyle}" Click="MasterLoudness_Click" ToolTip="Тонокомпенсация">
                                     <Viewbox Width="12" Height="12">
                                         <Path x:Name="MasterLoudnessPath" Data="M 3,15 L 3,9 M 7.5,19 L 7.5,5 M 12,21 L 12,3 M 16.5,17 L 16.5,7 M 21,15 L 21,9" Stroke="{DynamicResource TextSubtleBrush}" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Viewbox>
                                 </Button>
-                                <StackPanel x:Name="MediaButtons" Orientation="Horizontal">
-                                    <Button x:Name="PreviousButton" Style="{StaticResource MediaIconBtnStyle}" Click="Media_Click" Tag="177" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=PrevTrack}" ><Path Data="M1,1V13 M13,1L4,7L13,13Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
-                                    <Button Style="{StaticResource MediaIconBtnStyle}" Click="Media_Click" Tag="179" ToolTip="Play/Pause" ><Path Data="M0,1L8,7L0,13Z M11,1V13 M15,1V13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
-                                    <Button x:Name="NextButton" Style="{StaticResource MediaIconBtnStyle}" Click="Media_Click" Tag="176" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=NextTrack}" ><Path Data="M13,1V13 M1,1L10,7L1,13Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
-                                </StackPanel>
-                            </StackPanel>
+                                <local:MediaStrip x:Name="MediaButtons"/>
+                            </DockPanel>
                         </StackPanel>
                     </Border>
 
@@ -859,7 +829,7 @@
                         <!-- Список приложений (видимые + свёрнутый блок «Скрытые») -->
                         <Grid Grid.Row="1">
                             <ScrollViewer x:Name="AppScroll" VerticalScrollBarVisibility="Auto">
-                                <StackPanel x:Name="AppStack" VerticalAlignment="Top" SizeChanged="ListSizeChanged">
+                                <StackPanel x:Name="AppStack" Background="Transparent" VerticalAlignment="Top" SizeChanged="ListSizeChanged">
                                     <ItemsControl x:Name="AppsList"
                                                   ItemTemplate="{StaticResource VisibleAppTemplate}"/>
 
@@ -895,7 +865,7 @@
                     <!-- ВКЛАДКИ 2 и 3: УСТРОЙСТВА -->
                     <Grid x:Name="DevicesView" Grid.Row="1" Margin="0" Visibility="Collapsed">
                         <ScrollViewer x:Name="DeviceScroll" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="DeviceStack" VerticalAlignment="Top" SizeChanged="ListSizeChanged">
+                            <StackPanel x:Name="DeviceStack" Background="Transparent" VerticalAlignment="Top" SizeChanged="ListSizeChanged">
                                 <ItemsControl x:Name="ActiveDevicesList"
                                               ItemTemplate="{StaticResource ActiveDeviceTemplate}"/>
 
@@ -927,7 +897,7 @@
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>
-                </Grid>
+                </local:PriorityBody>
             </Grid>
 
             <!-- Выпадающая панель настроек (без DropShadowEffect; масштаб применяется после отпускания ЛКМ) -->
@@ -949,17 +919,20 @@
                     </Border.LayoutTransform>
                     <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <!-- Масштаб (без - / +) -->
+                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,7,0,0" Margin="0,7,0,4">
+                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextBrush}" Text="{Binding Source={x:Static local:Loc.Instance}, Path=AppearanceGroup}"/>
+                        </Border>
+
                         <Grid Margin="2,0,2,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ScaleLabel}"
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M9,2A7,7 0 1 0 9,16A7,7 0 1 0 9,2 M14,14L21,21 M5,9H13 M9,5V13"/></Viewbox><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ScaleLabel}"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        FontSize="11.5"
                                        FontWeight="Medium"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center"/></StackPanel>
                             <Button x:Name="ScaleResetBtn"
                                     Grid.Column="1"
                                     Content="100%"
@@ -1001,33 +974,12 @@
                                 ValueChanged="ScaleSlider_ValueChanged"
                                 DragFinished="ScaleSlider_DragFinished"/>
 
-                        <!-- Кнопка «Проверить звук» под ползунком масштаба -->
-                        <Button Style="{StaticResource PopupMenuBtnStyle}"
-                                Click="TestSound_Click"
-                                Margin="0,0,0,4">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Viewbox Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center">
-                                    <Path Data="M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 15.5,8.5 A 5,5 0 0 1 15.5,15.5 M 18.5,5.5 A 9,9 0 0 1 18.5,18.5"
-                                          Stroke="{DynamicResource AccentBrush}"
-                                          StrokeThickness="1.9"
-                                          StrokeLineJoin="Round"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Fill="Transparent"/>
-                                </Viewbox>
-                                <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=TestSound}"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-
-                        <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="2,3,2,6"/>
-
                         <!-- Тема оформления -->
-                        <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLabel}"
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M12,2A10,10 0 1 0 12,22A10,10 0 1 0 12,2 M12,2V22 M15,7V17 M18,9V15"/></Viewbox><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLabel}"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    FontSize="10.5"
                                    FontWeight="Medium"
-                                   Margin="2,0,0,4"/>
+                                   Margin="2,0,0,4"/></StackPanel>
                         <Border Background="{DynamicResource PillTrackBgBrush}"
                                 CornerRadius="7"
                                 Padding="2"
@@ -1106,8 +1058,8 @@
                         </Border>
 
                         <Grid Margin="2,1,2,4">
-                            <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=IconLabel}"
-                                       Foreground="{DynamicResource TextMutedBrush}" FontSize="11"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M2,2H10V10H2Z M14,2H22V10H14Z M2,14H10V22H2Z M14,14H22V22H14Z"/></Viewbox><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=IconLabel}"
+                                       Foreground="{DynamicResource TextMutedBrush}" FontSize="11"/></StackPanel>
                             <TextBlock x:Name="IconSelectionLabel" HorizontalAlignment="Right"
                                        Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
                         </Grid>
@@ -1147,11 +1099,11 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=LanguageLabel}"
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M12,2A10,10 0 1 0 12,22A10,10 0 1 0 12,2 M2,12H22 M12,2Q2,12 12,22Q22,12 12,2"/></Viewbox><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=LanguageLabel}"
                                        Foreground="{DynamicResource TextMutedBrush}"
                                        FontSize="11"
                                        FontWeight="Medium"
-                                       VerticalAlignment="Center"/>
+                                       VerticalAlignment="Center"/></StackPanel>
                             <Border Grid.Column="1"
                                     Background="{DynamicResource PillTrackBgBrush}"
                                     CornerRadius="7"
@@ -1187,23 +1139,33 @@
                             </Border>
                         </Grid>
 
+                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,7,0,0" Margin="0,7,0,4">
+                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextBrush}" Text="{Binding Source={x:Static local:Loc.Instance}, Path=WindowGroup}"/>
+                        </Border>
                         <CheckBox x:Name="ReverseOrderCheck" Style="{StaticResource MinimalCheckBoxStyle}"
                                   AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=ReverseOrder}" Checked="LayoutSetting_Changed" Unchecked="LayoutSetting_Changed"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                           <Viewbox Width="12" Height="12" VerticalAlignment="Center">
                                               <Path Data="M3,7H20L15,2 M21,17H4L9,22" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                           </Viewbox>
                                           <TextBlock Grid.Column="1" Margin="6,0,0,0" TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ReverseOrder}"/></Grid></CheckBox>
-                        <CheckBox x:Name="DeviceMenuCheck" Style="{StaticResource MinimalCheckBoxStyle}"
-                                  AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=DeviceMenu}" Checked="LayoutSetting_Changed" Unchecked="LayoutSetting_Changed"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                          <Viewbox Width="12" Height="12" VerticalAlignment="Center">
-                                              <Path Data="M5,2H13A6,6 0 0 1 19,8V15A7,7 0 0 1 5,15Z M12,2V10 M5,10H19 M15,5H16V7H15Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                          </Viewbox>
-                                          <TextBlock Grid.Column="1" Margin="6,0,0,0" TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=DeviceMenu}"/></Grid></CheckBox>
-                        <!-- Поверх всех окон + В трей при закрытии + Автозапуск -->
-                        <CheckBox x:Name="MiniPlayerCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed"><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=MiniButton}"/></CheckBox>
-                        <CheckBox x:Name="DoubleClickCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed"><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TrayDouble}"/></CheckBox>
-                        <CheckBox x:Name="MediaCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed"><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MediaKeys}"/></CheckBox>
-                        <CheckBox x:Name="TrackGuardCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed"><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=GuardTracks}"/></CheckBox>
+                        <CheckBox x:Name="MiniPlayerCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MiniButton}">
+                            <DockPanel><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M2,4H22V20H2Z M11,11H19V17H11Z"/></Viewbox><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MiniButton}"/></DockPanel>
+                        </CheckBox>
+                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,7,0,0" Margin="0,7,0,4">
+                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextBrush}" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MediaGroup}"/>
+                        </Border>
+                        <CheckBox x:Name="MediaCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaKeys}">
+                            <DockPanel><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M4,4L15,12L4,20Z M19,4V20"/></Viewbox><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MediaKeys}"/></DockPanel>
+                        </CheckBox>
+                        <CheckBox x:Name="ArtworkCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaArtwork}">
+                            <DockPanel><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M2,3H22V21H2Z M3,18L9,11L13,15L17,10L22,16 M7,7H8V8H7Z"/></Viewbox><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MediaArtwork}"/></DockPanel>
+                        </CheckBox>
+                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,7,0,0" Margin="0,7,0,4">
+                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextBrush}" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TrayGroup}"/>
+                        </Border>
+                        <CheckBox x:Name="QuickMenuCheck" Style="{StaticResource MinimalCheckBoxStyle}" Checked="NewSettings_Changed" Unchecked="NewSettings_Changed" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=QuickMenu}">
+                            <DockPanel><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M3,5H21 M3,12H21 M3,19H15"/></Viewbox><TextBlock TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=QuickMenu}"/></DockPanel>
+                        </CheckBox>
                         <CheckBox x:Name="MinimizeToTrayCheck"
                                   AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MinimizeToTray}"
                                   Style="{StaticResource MinimalCheckBoxStyle}"
@@ -1229,9 +1191,34 @@
                                       </StackPanel>
                                   </CheckBox>
 
-                        <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="2,5,2,5"/>
+                        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="2,7,0,0" Margin="0,7,0,4">
+                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextBrush}" Text="{Binding Source={x:Static local:Loc.Instance}, Path=AudioGroup}"/>
+                        </Border>
+                        <CheckBox x:Name="DeviceMenuCheck" Style="{StaticResource MinimalCheckBoxStyle}"
+                                  AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=DeviceMenu}" Checked="LayoutSetting_Changed" Unchecked="LayoutSetting_Changed"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                          <Viewbox Width="12" Height="12" VerticalAlignment="Center">
+                                              <Path Data="M5,2H13A6,6 0 0 1 19,8V15A7,7 0 0 1 5,15Z M12,2V10 M5,10H19 M15,5H16V7H15Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                          </Viewbox>
+                                          <TextBlock Grid.Column="1" Margin="6,0,0,0" TextWrapping="Wrap" Text="{Binding Source={x:Static local:Loc.Instance}, Path=DeviceMenu}"/></Grid></CheckBox>
+                        <!-- Кнопка «Проверить звук» под ползунком масштаба -->
+                        <Button Style="{StaticResource PopupMenuBtnStyle}"
+                                Click="TestSound_Click"
+                                Margin="0,0,0,4">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center">
+                                    <Path Data="M 3,9 L 7,9 L 12,4.5 L 12,19.5 L 7,15 L 3,15 Z M 15.5,8.5 A 5,5 0 0 1 15.5,15.5 M 18.5,5.5 A 9,9 0 0 1 18.5,18.5"
+                                          Stroke="{DynamicResource AccentBrush}"
+                                          StrokeThickness="1.9"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Fill="Transparent"/>
+                                </Viewbox>
+                                <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=TestSound}"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
 
-                        <!-- Системные настройки Windows -->
                         <Button AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=ClassicSounds}"
                                 Style="{StaticResource PopupMenuBtnStyle}"
                                 Click="OpenClassicSounds_Click">
@@ -1264,12 +1251,6 @@
                 </Border>
             </Popup>
 
-            <!-- Невидимая ручка вертикального растягивания снизу -->
-            <Thumb x:Name="WindowResizeThumb" Height="7"
-                   VerticalAlignment="Bottom"
-                   Cursor="SizeNS"
-                   Opacity="0"
-                   DragDelta="BottomResizeThumb_DragDelta"/>
         </Grid>
     </Border>
 </Window>

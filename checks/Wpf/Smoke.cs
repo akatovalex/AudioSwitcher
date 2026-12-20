@@ -47,7 +47,7 @@ internal static class Smoke
             if (contentGrid.ActualWidth > contentGrid.MaxWidth + 1)
                 throw new InvalidOperationException("Wide window stretches compact content.");
             if (main.CanDragFrom(main.MasterSlider) || main.CanDragFrom(main.PinButton) ||
-                main.CanDragFrom(main.MiniToggle) || main.CanDragFrom(main.WindowResizeThumb) ||
+                main.CanDragFrom(main.MiniToggle) || main.CanDragFrom(main.MediaButtons.Toggle) ||
                 !main.CanDragFrom(main.AudioBody) || !main.CanDragFrom(main.MasterDeviceName))
                 throw new InvalidOperationException("Window drag target classification failed.");
             if (main.Settings.ReverseOrder || main.MasterSlider.RailHeight != 7 ||
@@ -67,7 +67,7 @@ internal static class Smoke
         static FrameworkElement Element(MainWindow window, string name) =>
             (FrameworkElement)window.FindName(name);
         var settings = main.Settings;
-        if (!settings.MediaCommands || settings.DoubleClickTracks || !settings.ShowMiniButton || settings.MiniPlayer || settings.DoubleClickMaximize || !settings.DoubleClickTray)
+        if (!settings.MediaCommands || !settings.MediaArtwork || settings.TrayQuickMenu || !settings.ShowMiniButton || settings.MiniPlayer)
             throw new InvalidOperationException("Unexpected defaults for new settings.");
         settings.LastTab = "Input";
         main.ApplyTabSelection("Input");
@@ -80,19 +80,19 @@ internal static class Smoke
             if (Element(main, name).Visibility != Visibility.Visible)
                 throw new InvalidOperationException("Mini player missing " + name);
         if (main.Width != 256 || main.MaximizeButton.Visibility != Visibility.Collapsed ||
-            main.MiniToggle.Visibility != Visibility.Visible || main.MasterActions.HorizontalAlignment != HorizontalAlignment.Center)
+            main.MiniToggle.Visibility != Visibility.Visible || main.MediaButtons.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Mini controls did not compact.");
-        var media = (StackPanel)Element(main, "MediaButtons");
-        if (!media.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(new[] { "177", "179", "176" }))
+        var media = main.MediaButtons;
+        if (!media.Commands.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(new[] { "177", "179", "176" }))
             throw new InvalidOperationException("Unexpected media command layout.");
         settings.MediaCommands = false;
         main.ApplyNewSettings();
-        if (media.Visibility != Visibility.Collapsed || Element(main, "TrackGuardCheck").IsEnabled)
+        if (media.Visibility != Visibility.Collapsed || Element(main, "ArtworkCheck").IsEnabled)
             throw new InvalidOperationException("Media settings not applied.");
         settings.MediaCommands = true;
         settings.MiniPlayer = false;
         main.ApplyNewSettings();
-        if (media.Visibility != Visibility.Visible || !Element(main, "TrackGuardCheck").IsEnabled ||
+        if (media.Visibility != Visibility.Visible || !Element(main, "ArtworkCheck").IsEnabled ||
             Element(main, "NavigationPills").Visibility != Visibility.Visible ||
             Element(main, "MiniDevicesButton").Visibility != Visibility.Collapsed ||
             Element(main, "MasterCard").Visibility != Visibility.Collapsed ||
@@ -102,6 +102,7 @@ internal static class Smoke
         settings.MiniPlayer = true;
         main.ApplyNewSettings();
         settings.ShowMiniButton = false;
+        settings.MiniPlayer = false;
         main.ApplyNewSettings();
         if (main.Width != 384 || settings.MiniPlayer || main.MiniToggle.Visibility != Visibility.Collapsed ||
             main.NavHost.Visibility != Visibility.Visible || main.TabInput.IsChecked != true)
@@ -176,6 +177,18 @@ internal static class Smoke
             VerifyList(main, main.DeviceStack, main.Width, inputs);
             main.ApplyTabSelection("Mixer");
             if (main.MeasureTabHeight(1000) != small) throw new InvalidOperationException("Mixer gap.");
+            foreach (var tab in new[] { "Mixer", "Output", "Input" })
+            {
+                main.ApplyTabSelection(tab);
+                if (tab == "Mixer") main.MainMicSection.Visibility = Visibility.Visible;
+                Arrange(main, 800, 212);
+                FrameworkElement card = tab == "Input" ? main.MainMicSection : main.MasterCard;
+                var y = card.TranslatePoint(new Point(), main.AudioBody).Y;
+                if (card.Visibility != Visibility.Visible || card.ActualHeight <= 0 ||
+                    y < -1 || y + card.ActualHeight > main.AudioBody.ActualHeight + 1)
+                    throw new InvalidOperationException($"Clipped {tab} primary control, reverse={reverse}, y={y}, height={card.ActualHeight}, available={main.AudioBody.ActualHeight}");
+            }
+            main.ApplyTabSelection("Mixer");
         }
 
         foreach (double zoom in new[] { .8, 1, 1.8 })

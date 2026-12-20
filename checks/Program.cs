@@ -8,18 +8,28 @@ void Check(bool ok, string name)
     if (!ok) throw new InvalidOperationException(name);
     total++;
 }
-var settings = JsonSerializer.Deserialize<AppSettings>("""{"Language":"EN","HiddenApps":["music"]}""")!;
+var settings = JsonSerializer.Deserialize<AppSettings>("""{"Language":"EN","HiddenApps":["music"],"DoubleClickTracks":true,"DoubleClickTray":false}""")!;
 Check(!settings.ReverseOrder && !settings.DeviceMenu && settings.HiddenApps.Single()=="music", "Legacy settings");
-Check(!settings.MiniPlayer && !settings.DoubleClickMaximize && settings.MediaCommands && !settings.DoubleClickTracks && settings.ShowMiniButton, "New defaults");
-Check(settings.DoubleClickTray, "Tray double click enabled for legacy settings");
-settings.DoubleClickTray = false;
+Check(!settings.MiniPlayer && settings.MediaCommands && settings.MediaArtwork && settings.ShowMiniButton && !settings.TrayQuickMenu, "New defaults");
+settings.TrayQuickMenu = true;
+settings.MediaArtwork = false;
+settings.MiniX = -200;
+settings.MiniY = 130;
+settings.WindowX = 102;
+settings.WindowY = -720;
 settings.ReverseOrder = true;
-settings.DoubleClickTracks = true;
 settings.ShowMiniButton = false;
 settings.DeviceMenu = true;
-var saved = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
-Check(!saved.DoubleClickTray, "Persist disabled tray double click");
-Check(saved.ReverseOrder && saved.DeviceMenu && saved.DoubleClickTracks && !saved.ShowMiniButton, "Persist both settings");
+var json = JsonSerializer.Serialize(settings);
+Check(!json.Contains("DoubleClick"), "Retired settings discarded");
+var saved = JsonSerializer.Deserialize<AppSettings>(json)!;
+Check(saved.TrayQuickMenu && !saved.MediaArtwork && saved.MediaCommands, "Menu and artwork independent");
+Check(saved.MiniX == -200 && saved.MiniY == 130 && saved.WindowX == 102 && saved.WindowY == -720, "Separate placement");
+Check(saved.ReverseOrder && saved.DeviceMenu && !saved.ShowMiniButton, "Persist both settings");
+Check(LayoutOrder.ClampOrigin(-2100,400,-1920,0)==-1920 && LayoutOrder.ClampOrigin(-130,400,-1920,0)==-400, "Signed monitor edges");
+Check(LayoutOrder.ClampOrigin(1900,2500,0,1920)==0, "Oversized window");
+Check(!LayoutOrder.FitsSecondary(117,74) && LayoutOrder.FitsSecondary(118,74) && LayoutOrder.FitsSecondary(0,0), "Priority card threshold");
+Check(LayoutOrder.ValidMiniHeight(220)==220 && LayoutOrder.ValidMiniHeight(double.NaN)==null, "Mini height");
 Check(LayoutOrder.For(false,false) == new LayoutOrder(0,0,2), "Standard mixer/output");
 Check(LayoutOrder.For(true,false) == new LayoutOrder(1,2,0), "Reversed mixer/output");
 Check(LayoutOrder.For(false,true).Microphone == 0, "Input top");
@@ -49,8 +59,8 @@ Check(LayoutOrder.ClampOrigin(-3000, 400, -1920, 0) == -1920, "Removed monitor r
 Check(LayoutOrder.ClampOrigin(1000, 400, 0, 1080) == 680, "Portrait right edge");
 Check(LayoutOrder.ClampOrigin(500, 1200, 0, 1080) == 0, "Oversized window starts at work area");
 Check(LayoutOrder.ClampOrigin(int.MaxValue, 400, 0, 1080) == 680, "Extreme coordinate");
-var roundtrip = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { WindowX = -1800, WindowY = -200, MiniPlayer = true, MediaCommands = false, DoubleClickTracks = false }))!;
-Check(roundtrip.WindowX == -1800 && roundtrip.WindowY == -200 && roundtrip.MiniPlayer && !roundtrip.MediaCommands && !roundtrip.DoubleClickTracks, "Persist signed coordinates and new options");
+var roundtrip = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { WindowX = -1800, WindowY = -200, MiniPlayer = true, MediaCommands = false, MediaArtwork = false }))!;
+Check(roundtrip.WindowX == -1800 && roundtrip.WindowY == -200 && roundtrip.MiniPlayer && !roundtrip.MediaCommands && !roundtrip.MediaArtwork, "Persist signed coordinates and new options");
 
 Check(LayoutOrder.ValidMiniHeight(null) == null && LayoutOrder.ValidMiniHeight(double.NaN) == null, "Invalid mini height");
 Check(LayoutOrder.ValidMiniHeight(240) == 240 && LayoutOrder.ValidMiniHeight(3000) == null, "Bounded mini height");
@@ -79,8 +89,11 @@ Check(mainCode.Contains("bool shouldRunMixerTimers = !_isExplicitExit && IsLoade
 Check(mainCode.Contains("SystemEvents.PowerModeChanged += OnPowerModeChanged") && mainCode.Contains("SystemEvents.PowerModeChanged -= OnPowerModeChanged"), "Power event subscription lifetime");
 Check(mainCode.Contains("PowerModes.Resume") && mainCode.Contains("_invalidateDevices = true;"), "Resume schedules device refresh");
 Check(mainCode.Contains("if (!IsLoaded || _miniActive || _isUpdatingUi) return;"), "Mini mode tab guard");
-Check(mainCode.Contains("!_armedMedia.IsMouseOver") && mainCode.Contains("Window_MediaDeactivated"), "Media confirmation cancellation");
-Check(mainCode.Contains("SetIsMediaArmed(button, true)") && mainCode.Contains("SetIsMediaArmed(_armedMedia, false)"), "Media visual state reset");
+XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+var strip = XDocument.Load("MediaStrip.xaml");
+Check(strip.Descendants().Where(el=>el.Name.LocalName=="Button").Select(el=>(string?)el.Attribute("Tag")).SequenceEqual(new[]{"177","179","176"}),"Media key order");
+Check((int)Find(strip,"Artwork").Attribute("Width")! <= 52 && (int)Find(strip,"Artwork").Attribute("Height")! <= 52,"Compact artwork");
+Check(mainCode.Contains("MiddleClick += OnTrayMiddleClick") && mainCode.Contains("MiddleClick -= OnTrayMiddleClick") && File.ReadAllText("TrayCommands.cs").Contains("MouseButton.Middle"),"Middle mouse wiring");
 Check(mainCode.Contains("private void OnLanguageChanged()\n    {\n        if (_isExplicitExit) return;\n        RefreshJumpList();"), "Jump List follows language changes");
 Check(mainCode.Contains("if (_isExplicitExit) return;\n\n        if (_settings.MinimizeToTrayOnClose)"), "Explicit closing does not repeat settings save");
 var trayHostCode = File.ReadAllText("TrayIconHost.cs");
@@ -104,7 +117,6 @@ Check(trayCode.Contains("if (_controller.AudioManagerInstance is { } audio) Refr
 Check(vmCode.Contains("(next == 0) == (_peakLevel == 0)"), "Peak zero transition guard");
 var main = XDocument.Load("MainWindow.xaml");
 var tray = XDocument.Load("TrayFlyoutWindow.xaml");
-XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 XElement Find(XDocument doc,string key) => doc.Descendants().Single(e=>(string?)e.Attribute(x+"Name")==key);
 bool Before(string a,string b) => XNode.DocumentOrderComparer.Compare(Find(tray,a),Find(tray,b))<0;
 Check(Before("TrayDisabledExpander","TrayActiveDevicesList"),"Disabled above active");
@@ -115,10 +127,8 @@ var themes = main.Descendants().Where(e=>e.Attribute("GroupName")?.Value=="Theme
 Check(themes.Length==5 && themes.All(e=>e.Attribute("MouseEnter")==null && e.Attribute("MouseLeave")==null &&
     e.Attribute("Checked")?.Value=="Theme_Checked"), "Apply themes only on selection");
 Check(settings.IconStyle=="Ring" && IconPixels.Parse(null)==IconKind.Ring && IconPixels.Parse("42")==IconKind.Ring,"Icon fallback");
-Check(IconPixels.TaskbarVolume(1,false)==5 && IconPixels.TaskbarVolume(5,false)==5 &&
-    IconPixels.TaskbarVolume(6,false)==10 && IconPixels.TaskbarVolume(100,false)==100 &&
-    IconPixels.TaskbarVolume(80,true)==0 && IconPixels.TaskbarVolume(-1,false)==0 &&
-    IconPixels.TaskbarVolume(101,false)==100, "Taskbar icon buckets and mute");
+for (int i=-1;i<=101;i++)
+    Check(IconPixels.TaskbarVolume(i,false)==Math.Clamp(i,0,100) && IconPixels.TaskbarVolume(i,true)==0,"Taskbar volume and mute");
 var options=Find(main,"IconChoices").Elements().Select(e=>e.Attribute("Tag")!.Value).ToList();
 Check(options.SequenceEqual(Enum.GetNames<IconKind>()), "All app/tray icon options");
 foreach(var key in options)
