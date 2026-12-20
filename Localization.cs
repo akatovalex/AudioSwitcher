@@ -25,6 +25,25 @@ public sealed class Loc : INotifyPropertyChanged
         LanguageChanged?.Invoke();
     }
 
+    public string GeneralTab => _isEn ? "General" : "Общие";
+    public string ScaleTab => _isEn ? "Scaling" : "Масштаб";
+    public string TrayTab => _isEn ? "Tray" : "Трей";
+    public string PlayerTab => _isEn ? "Mini player and media" : "Мини-плеер и мультимедиа";
+    public string AudioTab => _isEn ? "Sound and performance" : "Звук и производительность";
+    public string MainScale => _isEn ? "Window" : "Окно";
+    public string MiniScale => _isEn ? "Mini" : "Мини";
+    public string UnifiedScale => _isEn ? "Use one interface scale" : "Единый масштаб интерфейса";
+    public string ScaleByDisplay => _isEn ? "Separate scale per display" : "Раздельный масштаб для мониторов";
+    public string RememberTray => _isEn ? "Remember the last tray tab" : "Открывать последнюю вкладку в трее";
+    public string HighlightActivity => _isEn ? "Highlight audio activity" : "Подсветка активности аудиоустройств";
+    public string SignalMeters => _isEn ? "Show live signal levels" : "Отображать текущий уровень аудиосигнала";
+    public string ReduceLoad => _isEn ? "Reduce system load" : "Режим сниженной нагрузки";
+    public string MiniVolume => _isEn ? "Media volume control in mini player" : "Регулятор громкости мультимедиа в мини-плеере";
+    public string MediaSeek => _isEn ? "Media seek bar" : "Полоса перемотки мультимедиа";
+    public string AppVolumeHint => _isEn ? "Controls the entire app. The volume stays set when the track changes." : "Изменяет громкость приложения целиком. Значение сохраняется после переключения трека.";
+    public string ScaleHint => _isEn ? "Zoom for the display with this panel. Select the percentage to reset." : "Масштаб на экране, где открыты настройки. Значение в процентах сбрасывает масштаб.";
+    public string LoadHint => _isEn ? "Update meters less frequently without interpolation." : "Более редкое обновление уровня сигнала без интерполяции.";
+    public string SeekHint => _isEn ? "Shown on hover when seeking is supported." : "Доступна при наведении, если плеер разрешает перемотку.";
     public string MediaArtwork => _isEn ? "Show album art" : "Показывать обложку";
     public string QuickMenu => _isEn ? "Right-click tray menu" : "Краткое меню по ПКМ";
     public string ShowMain => _isEn ? "Open window" : "Развернуть";

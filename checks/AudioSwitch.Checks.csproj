@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Wpf/**/*.cs" />
-    <Compile Include="../IconPixels.cs;../LayoutOrder.cs;../DeviceModels.cs;../Localization.cs;../VolumeQueue.cs" />
+    <Compile Include="../Preferences.cs;../IconPixels.cs;../LayoutOrder.cs;../DeviceModels.cs;../Localization.cs;../VolumeQueue.cs" />
   </ItemGroup>
 </Project>

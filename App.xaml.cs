@@ -94,6 +94,7 @@ public partial class App : Application
         }
 
         var settings = SettingsStore.Load();
+        StartupManager.Initialize(settings);
         Loc.Instance.SetLanguage(settings.Language);
         ThemeManager.Initialize(settings.Theme);
 

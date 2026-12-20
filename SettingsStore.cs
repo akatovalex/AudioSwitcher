@@ -33,6 +33,9 @@ public static class SettingsStore
             if (data == null)
                 return new AppSettings();
 
+            data.Scales ??= new();
+            data.Displays = (data.Displays ?? new()).Where(k=>k.Key.Length <= 512 && k.Value!=null)
+                .Take(48).ToDictionary(x=>x.Key,x=>x.Value);
             data.MiniHeight = LayoutOrder.ValidMiniHeight(data.MiniHeight);
             data.LastTab = data.LastTab is "Mixer" or "Output" or "Input" ? data.LastTab : "Mixer";
             data.UiScale = double.IsFinite(data.UiScale)
@@ -145,6 +148,33 @@ public static class StartupManager
 
     public static bool CanRegister => GetSafeExePath() != null;
 
+    // Only an absent preference is migrated. Never rewrite a registered path
+    // or override a subsequent change made in Windows at every launch.
+    internal static void Initialize(AppSettings settings)
+    {
+        if (settings.LaunchOnLogin.HasValue || !CanRegister) return;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
+            if (BlockedByWindows()) settings.LaunchOnLogin=false;
+            else if (key?.GetValue(AppValueName)!=null) settings.LaunchOnLogin=IsEnabled();
+            else settings.LaunchOnLogin = SetEnabled(true);
+            SettingsStore.Save(settings);
+        }
+        catch (Exception) { }
+    }
+
+    internal static bool BlockedByWindows()
+    {
+        try
+        {
+            using var approved=Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+            return approved?.GetValue(AppValueName) is byte[] {Length:>0} state && state[0] is 3 or 7;
+        }
+        catch (Exception) {return false;}
+    }
+
     public static bool IsEnabled()
     {
         try
@@ -171,7 +201,7 @@ public static class StartupManager
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
             if (key == null) return false;
 
             if (!enable)

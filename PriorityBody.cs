@@ -21,8 +21,9 @@ public sealed class PriorityBody : Panel
         tail.Measure(natural);
         double h = head.DesiredSize.Height, other = tail.DesiredSize.Height;
         double remaining = Math.Max(0, available.Height - h);
-        bool show = LayoutOrder.FitsSecondary(remaining, other);
-        double used = h + (show ? other : 0);
+        double allocated = LayoutOrder.MicSpace(remaining,other);
+        if (allocated<other) tail.Measure(new Size(available.Width,allocated));
+        double used = h + allocated;
         var space = new Size(available.Width, Math.Max(0, available.Height - used));
         double width = Math.Max(head.DesiredSize.Width, tail.DesiredSize.Width);
         double list = 0;
@@ -55,7 +56,8 @@ public sealed class PriorityBody : Panel
         }
         Dock(Primary, Math.Min(size.Height, Primary.DesiredSize.Height));
         double other = Secondary.DesiredSize.Height;
-        if (LayoutOrder.FitsSecondary(bottom-top, other)) Dock(Secondary,other);
+        double mic = LayoutOrder.MicSpace(bottom-top,other);
+        if (mic>0) Dock(Secondary,mic);
         else Secondary.Arrange(new Rect(0,size.Height,size.Width,0));
         for (int i = 2; i < Children.Count; i++)
             Children[i].Arrange(new Rect(0,top,size.Width,Math.Max(0,bottom-top)));

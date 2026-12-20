@@ -769,6 +769,9 @@
                                 </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="Tag" Value="Input">
+                                    <Setter TargetName="CommandPath" Property="Data" Value="M8,6A4,4 0 0 1 16,6V12A4,4 0 0 1 8,12Z M5,11A7,7 0 0 0 19,11 M12,18V22 M9,22H15"/>
+                                </Trigger>
                                 <Trigger Property="Tag" Value="ShowMain">
                                     <Setter TargetName="CommandPath" Property="Data" Value="M3,4H21V20H3Z M3,9H21"/>
                                 </Trigger>

@@ -147,17 +147,13 @@
                             </Button>
 
                             <Grid Grid.Column="1" VerticalAlignment="Center">
-                                <Border Height="7"
+                                <local:SignalBar Level="{Binding PeakLevel}" Height="7"
                                         CornerRadius="3.5"
                                         VerticalAlignment="Bottom"
                                         Margin="0,0,0,1"
                                         IsHitTestVisible="False"
-                                        Background="{DynamicResource MeterBarBrush}"
-                                        RenderTransformOrigin="0,0.5">
-                                    <Border.RenderTransform>
-                                        <ScaleTransform ScaleX="{Binding PeakLevel}" ScaleY="1"/>
-                                    </Border.RenderTransform>
-                                </Border>
+                                        Background="{DynamicResource AppSignalBrush}"
+                                        RenderTransformOrigin="0,0.5"/>
                                 <local:VolumeSlider IsMoveToPointEnabled="False" Value="{Binding SliderValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                         Foreground="{Binding SliderBrush}"
                                         Style="{StaticResource MinimalSliderStyle}"/>
@@ -266,17 +262,13 @@
                         </Button>
 
                         <Grid Grid.Column="1" VerticalAlignment="Center">
-                            <Border Height="7"
+                            <local:SignalBar Level="{Binding PeakLevel}" Height="7"
                                     CornerRadius="3.5"
                                     VerticalAlignment="Bottom"
                                     Margin="0,0,0,1"
                                     IsHitTestVisible="False"
-                                    Background="{DynamicResource MeterBarBrush}"
-                                    RenderTransformOrigin="0,0.5">
-                                <Border.RenderTransform>
-                                    <ScaleTransform ScaleX="{Binding PeakLevel}" ScaleY="1"/>
-                                </Border.RenderTransform>
-                            </Border>
+                                    Background="{DynamicResource AppSignalBrush}"
+                                    RenderTransformOrigin="0,0.5"/>
                             <local:VolumeSlider IsMoveToPointEnabled="False" Value="{Binding SliderValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     Foreground="{Binding SliderBrush}"
                                     Style="{StaticResource MinimalSliderStyle}"/>
@@ -582,7 +574,7 @@
                                             <ScaleTransform x:Name="TrayMicMeterTransform" ScaleX="0" ScaleY="1"/>
                                         </Border.RenderTransform>
                                     </Border>
-                                    <local:VolumeSlider IsMoveToPointEnabled="False" x:Name="TrayMicSlider"
+                                    <local:VolumeSlider IsMoveToPointEnabled="False" x:Name="TrayMicSlider" RailHeight="7"
                                             Style="{StaticResource MinimalSliderStyle}"
                                             ValueChanged="MicSlider_ValueChanged"/>
                                 </Grid>
@@ -786,7 +778,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Border CornerRadius="7" Background="{DynamicResource PillTrackBgBrush}" Padding="2" HorizontalAlignment="Left">
+                <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Height="30"><Border CornerRadius="7" Background="{DynamicResource PillTrackBgBrush}" Padding="2" HorizontalAlignment="Left">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton x:Name="NavMixer" GroupName="FlyoutTabs" Tag="Mixer" FontSize="10.5"
                                      Style="{StaticResource TabPillStyle}" Checked="TrayTab_Checked" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabMixer}">
@@ -812,8 +804,13 @@
                                     </Viewbox>
                                     <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TabMicrophones}"/></StackPanel>
                         </RadioButton>
+                            <Button x:Name="TrayMini" Style="{StaticResource TopIconBtnStyle}" Width="23"
+                                    Click="TrayMini_Click" AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                                <Path  Data="M1,1H15V12H1Z M8,6H13V10H8Z" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
+                            </Button>
                     </StackPanel>
                 </Border>
+                </Viewbox>
                 <Button Grid.Column="1" Width="26" Height="26" Padding="5" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=SettingsTooltip}" Style="{StaticResource TopIconBtnStyle}"
                                     Click="TraySettings_Click"
                                     ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=SettingsTooltip}"

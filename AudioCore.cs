@@ -37,7 +37,7 @@ public sealed record AppSessionGroups(
     List<AppSessionSnapshot> Visible,
     List<AppSessionSnapshot> Hidden);
 
-public sealed class AudioManager : IDisposable
+public sealed partial class AudioManager : IDisposable
 {
     public const int E_ACCESSDENIED = unchecked((int)0x80070005);
     public const string SystemSoundsAppKey = "__system_sounds__";
@@ -309,12 +309,15 @@ public sealed class AudioManager : IDisposable
     }
 
     public List<AudioDeviceInfo> GetActiveRenderDevices(IReadOnlyList<string>? customOrder = null)
+        => GetActiveDevices(EDataFlow.eRender,customOrder);
+
+    public List<AudioDeviceInfo> GetActiveDevices(EDataFlow flow,IReadOnlyList<string>? customOrder)
     {
         var result = new List<AudioDeviceInfo>();
-        string? defaultId = GetDefaultDeviceId(EDataFlow.eRender, ERole.eConsole);
-        string? commsId = GetDefaultDeviceId(EDataFlow.eRender, ERole.eCommunications);
+        string? defaultId = GetDefaultDeviceId(flow, ERole.eConsole);
+        string? commsId = GetDefaultDeviceId(flow, ERole.eCommunications);
 
-        if (_enumerator.EnumAudioEndpoints(EDataFlow.eRender, DEVICE_STATE_ACTIVE, out var collection) != 0 || collection == null)
+        if (_enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, out var collection) != 0 || collection == null)
             return result;
 
         try
@@ -1350,7 +1353,7 @@ public sealed class AudioManager : IDisposable
                                                 continue;
 
                                             float peak = 0f;
-                                            if (ctrl is IAudioMeterInformation meter)
+                                            if (cacheMeters && ctrl is IAudioMeterInformation meter)
                                             {
                                                 if (!muted && state == AudioSessionState.Active)
                                                     meter.GetPeakValue(out peak);
@@ -1501,7 +1504,7 @@ public sealed class AudioManager : IDisposable
         return new AppSessionGroups(visible, hidden);
     }
 
-    public void GetSessionPeakLevels(Dictionary<uint, float> targetPeaks)
+    public void GetSessionPeakLevels(Dictionary<uint, float> targetPeaks,HashSet<uint>? wanted=null)
     {
         targetPeaks.Clear();
 
@@ -1513,6 +1516,7 @@ public sealed class AudioManager : IDisposable
             for (int i = 0; i < _sessionMeters.Count; i++)
             {
                 var (key, meter) = _sessionMeters[i];
+                if (wanted!=null && !wanted.Contains(key)) continue;
                 try
                 {
                     if (meter.GetPeakValue(out float peak) != 0)
@@ -1572,7 +1576,8 @@ public sealed class AudioManager : IDisposable
         VisitSessions(_enumerator, pid, isSystemSounds, action, null);
 
     private static void VisitSessions(IMMDeviceEnumerator devices, uint pid, bool isSystemSounds,
-        Action<ISimpleAudioVolume>? action, List<ISimpleAudioVolume>? retained)
+        Action<ISimpleAudioVolume>? action, List<ISimpleAudioVolume>? retained,
+        Action<uint,AudioSessionState,ISimpleAudioVolume>? inspect=null)
     {
         if (devices.EnumAudioEndpoints(EDataFlow.eRender, DEVICE_STATE_ACTIVE, out var collection) != 0 || collection == null)
             return;
@@ -1620,6 +1625,11 @@ public sealed class AudioManager : IDisposable
                                     if (!isSys && (pidResult < 0 || sessionPid == 0))
                                         continue;
 
+                                    if (inspect!=null)
+                                    {
+                                        if (!isSys && pidResult==0) inspect(sessionPid,state,simpleVol);
+                                        continue;
+                                    }
                                     if ((isSystemSounds && isSys) || (!isSystemSounds && !isSys && sessionPid == pid))
                                     {
                                         if (retained != null)
@@ -1690,6 +1700,7 @@ public sealed class AudioManager : IDisposable
                 }
                 else
                 {
+                    if (target.MediaSource!=null && !MatchesSource(target.ProcessId,target.MediaSource,out _)) return;
                     VisitSessions(_devices, target.ProcessId, target.SystemSounds, null, _sessions);
                     if (_sessions.Count == 0) return;
                 }

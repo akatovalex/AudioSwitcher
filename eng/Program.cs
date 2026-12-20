@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.2.7", branch = "release/" + version, tag = "v" + version;
+const string version = "1.2.8", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {

@@ -335,8 +335,20 @@ public sealed class AppSessionVm : INotifyPropertyChanged
         }
     }
 
-    public double PeakLevel => _peakLevel;
-    public bool IsPlayingAudio => _peakLevel > 0.015;
+    private bool _meter=true, _highlight=true;
+    internal bool OnScreen { get; set; }=true;
+    internal bool SimpleMeter { get; private set; }
+    internal void SetMeterMode(AppSettings settings)
+    {
+        SimpleMeter=settings.ReduceLoad;
+        if (_meter==settings.SignalMeters && _highlight==settings.HighlightActivity) return;
+        _meter=settings.SignalMeters;
+        _highlight=settings.HighlightActivity;
+        OnPropertyChanged(nameof(PeakLevel));
+        OnPropertyChanged(nameof(IsPlayingAudio));
+    }
+    public double PeakLevel => _meter ? _peakLevel : 0;
+    public bool IsPlayingAudio => _highlight && _peakLevel > 0.015;
 
     public bool HasCustomRoute => !string.IsNullOrEmpty(RoutedDeviceId);
     public string RouteTooltip => Loc.Instance.FormatRouteTooltip(RoutedDeviceName);
@@ -392,12 +404,12 @@ public sealed class AppSessionVm : INotifyPropertyChanged
             next = 0.0;
 
         if (Math.Abs(_peakLevel - next) < 0.004 && (next == 0) == (_peakLevel == 0)
-            && (next > 0.015) == IsPlayingAudio)
+            && (!_highlight || (next > 0.015) == IsPlayingAudio))
             return;
 
         bool wasPlaying = IsPlayingAudio;
         _peakLevel = next;
-        OnPropertyChanged(nameof(PeakLevel));
+        if (_meter) OnPropertyChanged(nameof(PeakLevel));
         if (wasPlaying != IsPlayingAudio)
             OnPropertyChanged(nameof(IsPlayingAudio));
     }

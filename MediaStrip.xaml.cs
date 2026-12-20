@@ -26,6 +26,10 @@ public partial class MediaStrip : UserControl
     public MediaStrip()
     {
         InitializeComponent();
+        MouseEnter+=(_,_)=>RefreshOverlay();
+        MouseLeave+=(_,_)=>RefreshOverlay();
+        MediaVolume.GotMouseCapture+=(_,_)=>BeginVolume();
+        SeekBar.GotMouseCapture+=(_,_)=>_seekRevision=_source?.Revision ?? -1;
         IsVisibleChanged += (_, _) => Connect();
         Loaded += (_, _) => Connect();
         Unloaded += (_, _) => Disconnect();
@@ -35,17 +39,21 @@ public partial class MediaStrip : UserControl
     {
         _source = source;
         _art = settings.MediaArtwork;
+        _options=settings;
+        SeekSpace.Visibility=settings.MediaSeek ? Visibility.Visible : Visibility.Collapsed;
         Visibility = settings.MediaCommands ? Visibility.Visible : Visibility.Collapsed;
         Connect();
         if (_connected) source.SetArtwork(_art);
+        RefreshOverlay();
     }
 
     private void Connect()
     {
-        if (!IsVisible || !IsLoaded || _source == null) { Disconnect(); return; }
+        if (_suspended || !IsVisible || !IsLoaded || _source == null) { Disconnect(); return; }
         if (_connected) return;
         _connected = true;
         _source.Attach(this, _art);
+        Marquee();
     }
 
     private void Disconnect()
@@ -53,6 +61,8 @@ public partial class MediaStrip : UserControl
         if (!_connected) return;
         _connected = false;
         _source?.Detach(this);
+        HideBars();
+        Marquee();
         Display("", "", null, null);
     }
 
@@ -61,6 +71,7 @@ public partial class MediaStrip : UserControl
     internal void Compact(bool enabled)
     {
         _compact = enabled;
+        RefreshOverlay();
         Surface.Height = enabled ? 52 : 42;
         ExtraRow.Height = new GridLength(enabled ? 32 : 0);
         Grid.SetColumnSpan(Caption, enabled ? 2 : 1);
@@ -79,6 +90,7 @@ public partial class MediaStrip : UserControl
 
     internal void Display(string title, string artist, bool? playing, ImageSource? image)
     {
+        bool changed=TitleText.Text!=title;
         TitleText.Text = title;
         ArtistText.Text = artist;
         ShowCaption();
@@ -87,6 +99,8 @@ public partial class MediaStrip : UserControl
         if ((Artwork.Background as ImageBrush)?.ImageSource != image)
             Artwork.Background = image == null ? null : new ImageBrush(image) { Stretch = Stretch.UniformToFill };
         Artwork.Visibility = image == null ? Visibility.Collapsed : Visibility.Visible;
+        if (changed) Marquee();
+        RefreshOverlay();
         PlayGlyph.Data = playing == true ? Pause : playing == false ? Play : Both;
         Toggle.ToolTip = playing == true ? Loc.Instance.MediaPause :
             playing == false ? Loc.Instance.MediaPlay : Loc.Instance.MediaPlay + " / " + Loc.Instance.MediaPause;
@@ -100,7 +114,7 @@ public partial class MediaStrip : UserControl
 }
 
 // One session subscription for both windows, only while transport controls are visible.
-internal sealed class MediaSession : IDisposable
+internal sealed partial class MediaSession : IDisposable
 {
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly HashSet<MediaStrip> _views = new();
@@ -162,17 +176,24 @@ internal sealed class MediaSession : IDisposable
     private void PlaybackChanged(Session sender, PlaybackInfoChangedEventArgs args) =>
         Post(() => { if (sender == _session) RefreshPlayback(); });
     private void PropertiesChanged(Session sender, MediaPropertiesChangedEventArgs args) =>
-        Post(() => { if (sender == _session) RefreshMetadata(); });
+        Post(() => {
+            if (sender != _session) return;
+            Revision++;
+            foreach (var view in _views) view.ResetSource();
+            RefreshMetadata();
+        });
 
     private void Unbind()
     {
         ++_read;
+        Revision++;
         if (_session != null)
         {
             try { _session.PlaybackInfoChanged -= PlaybackChanged; } catch (Exception) { }
             try { _session.MediaPropertiesChanged -= PropertiesChanged; } catch (Exception) { }
         }
         _session = null;
+        foreach(var view in _views) view.ResetSource();
         _title = _artist = "";
         _cover = null;
         _playing = null;

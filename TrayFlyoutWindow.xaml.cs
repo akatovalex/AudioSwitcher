@@ -27,6 +27,7 @@ public partial class TrayFlyoutWindow : Window
     private readonly MainWindow _controller;
     private readonly ObservableCollection<AppSessionVm> _apps = new();
     private readonly ObservableCollection<AppSessionVm> _hiddenApps = new();
+    private readonly HashSet<uint> _visiblePeaks=new();
     private readonly Dictionary<uint, float> _peakBuffer = new(16);
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _meterTimer;
@@ -58,7 +59,7 @@ public partial class TrayFlyoutWindow : Window
     {
         _controller = controller;
         InitializeComponent();
-        TrayMedia.Configure(_controller.Media, _controller.Settings);
+        SetMedia();
         TrayAppsList.ItemsSource = _apps;
         TrayHiddenAppsList.ItemsSource = _hiddenApps;
 
@@ -73,12 +74,33 @@ public partial class TrayFlyoutWindow : Window
         _meterTimer.Tick += (_, _) => { if (Mouse.Captured is not VolumeSlider) UpdateMeters(); };
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi,newDpi);
+        DisplayInfo.Clear();
+        if (IsVisible) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,_controller.RefreshTrayDisplay);
+    }
+
     private EDataFlow DeviceFlow => _mode == TrayFlyoutMode.Microphones
         ? EDataFlow.eCapture : EDataFlow.eRender;
 
+    private void SetMedia()
+    {
+        var s=_controller.Settings;
+        TrayMedia.Configure(_controller.Media,s);
+        TrayMini.Visibility=s.ShowMiniButton ? Visibility.Visible : Visibility.Collapsed;
+        TrayMini.ToolTip=s.MiniPlayer ? Loc.Instance.MiniClose : Loc.Instance.MiniOpen;
+        TrayMini.Background=s.MiniPlayer ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
+    }
+    private void TrayMini_Click(object sender,RoutedEventArgs e) => _controller.ToggleTrayMini();
+    internal void OpenPreferences() => Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=> {
+        if (IsVisible) _controller.OpenSettings(TrayFooter);
+    });
+
     internal void ApplyMediaSettings()
     {
-        TrayMedia.Configure(_controller.Media, _controller.Settings);
+        SetMedia();
+        ConfigureMeters();
         QueueResize();
     }
 
@@ -92,6 +114,12 @@ public partial class TrayFlyoutWindow : Window
     public void OpenFlyout(TrayFlyoutMode mode, double scale, TrayIconHost.RECT? iconRect)
     {
         _mode = mode;
+        SetMedia();
+        if (_controller.Settings.LastTrayTab!=mode.ToString())
+        {
+            _controller.Settings.LastTrayTab=mode.ToString();
+            SettingsStore.Save(_controller.Settings);
+        }
         DeviceScroll.ScrollToTop();
         TrayAppsScroll.ScrollToTop();
         var tab = mode switch
@@ -123,7 +151,7 @@ public partial class TrayFlyoutWindow : Window
             SetForegroundWindow(hwnd);
 
         _refreshTimer.Start();
-        _meterTimer.Start();
+        ConfigureMeters();
     }
 
     internal void ApplyTabLayout(TrayFlyoutMode mode)
@@ -199,6 +227,27 @@ public partial class TrayFlyoutWindow : Window
             QueueResize();
     }
 
+    private void ConfigureMeters()
+    {
+        if (_meterTimer==null) return;
+        var options=_controller.Settings;
+        _meterTimer.Interval=TimeSpan.FromMilliseconds(options.ReduceLoad ? 150 : 75);
+        if (!options.NeedPeaks) _meterTimer.Stop();
+        else if (IsLoaded && IsVisible && WindowState!=WindowState.Minimized && !_meterTimer.IsEnabled) _meterTimer.Start();
+        foreach(var app in _apps) app.SetMeterMode(options);
+        foreach(var app in _hiddenApps) app.SetMeterMode(options);
+        if (!options.SignalMeters)
+        {
+            MeterMotion.Show(TrayMasterMeterTransform,0,options);
+            MeterMotion.Show(TrayMicMeterTransform,0,options);
+        }
+        if (!options.HighlightActivity)
+        {
+            TrayMasterCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
+            TrayMicCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
+        }
+    }
+
     private void UpdateMeters()
     {
         var audio = _controller.AudioManagerInstance;
@@ -212,8 +261,8 @@ public partial class TrayFlyoutWindow : Window
                 ? 0f
                 : audio.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
             _micPeak = SmoothPeak(_micPeak, rawMic);
-            MeterMotion.Show(TrayMicMeterTransform, _micPeak);
-            TrayMicCard.BorderBrush = _micPeak > 0.015
+            MeterMotion.Show(TrayMicMeterTransform, _micPeak, _controller.Settings);
+            TrayMicCard.BorderBrush = _controller.Settings.HighlightActivity && _micPeak > 0.015
                 ? ThemeManager.GetBrush("CommsAccentBrush")
                 : ThemeManager.GetBrush("CardBorderBrush");
         }
@@ -224,8 +273,8 @@ public partial class TrayFlyoutWindow : Window
             ? 0f
             : audio.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
-        MeterMotion.Show(TrayMasterMeterTransform, _masterPeak);
-        TrayMasterCard.BorderBrush = _masterPeak > 0.015
+        MeterMotion.Show(TrayMasterMeterTransform, _masterPeak, _controller.Settings);
+        TrayMasterCard.BorderBrush = _controller.Settings.HighlightActivity && _masterPeak > 0.015
             ? ThemeManager.GetBrush("AccentSoftBorderBrush")
             : ThemeManager.GetBrush("CardBorderBrush");
 
@@ -234,10 +283,15 @@ public partial class TrayFlyoutWindow : Window
         bool updateHidden = TrayHiddenAppsExpander.IsExpanded && _hiddenApps.Count > 0;
         if (_apps.Count > 0 || updateHidden)
         {
-            audio.GetSessionPeakLevels(_peakBuffer);
+            _visiblePeaks.Clear();
+            foreach (var row in _apps) if (row.OnScreen) _visiblePeaks.Add(row.ProcessId);
+            if (updateHidden)
+                foreach (var row in _hiddenApps) if (row.OnScreen) _visiblePeaks.Add(row.ProcessId);
+            audio.GetSessionPeakLevels(_peakBuffer,_visiblePeaks);
             for (int i = 0; i < _apps.Count; i++)
             {
                 var app = _apps[i];
+                if (!app.OnScreen) continue;
                 float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
                 app.UpdatePeakLevel(peak);
             }
@@ -247,6 +301,7 @@ public partial class TrayFlyoutWindow : Window
                 for (int i = 0; i < _hiddenApps.Count; i++)
                 {
                     var app = _hiddenApps[i];
+                    if (!app.OnScreen) continue;
                     float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
                     app.UpdatePeakLevel(peak);
                 }
@@ -267,6 +322,7 @@ public partial class TrayFlyoutWindow : Window
     private void RefreshMixer(AudioManager audio)
     {
         if (_controller.VolumeBusy) return;
+        TrayMedia.RefreshOverlay();
         _isUpdatingUi = true;
         try
         {
@@ -321,10 +377,12 @@ public partial class TrayFlyoutWindow : Window
                 settings.FavoriteApps,
                 settings.HiddenApps,
                 settings.AppOrder,
-                cacheMeters: true);
+                cacheMeters: _controller.Settings.NeedPeaks);
 
             SyncAppCollection(_apps, groups.Visible);
             SyncAppCollection(_hiddenApps, groups.Hidden);
+            foreach(var app in _apps) app.SetMeterMode(_controller.Settings);
+            foreach(var app in _hiddenApps) app.SetMeterMode(_controller.Settings);
 
             TrayNoAppsText.Visibility = (_apps.Count == 0 && _hiddenApps.Count == 0)
                 ? Visibility.Visible

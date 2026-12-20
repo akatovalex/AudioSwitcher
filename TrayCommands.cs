@@ -35,18 +35,36 @@ public partial class MainWindow
         if (_quickMenu != null) _quickMenu.IsOpen = false;
     }
 
+    private int FillDevices(ContextMenu menu,bool inputs)
+    {
+        if (_audioManager==null) return 0;
+        var items=_audioManager.GetActiveDevices(inputs ? EDataFlow.eCapture : EDataFlow.eRender,
+            inputs ? _settings.CaptureOrder : _settings.RenderOrder);
+        foreach(var d in items)
+        {
+            string label=d.HasSubtitle ? d.Title+" · "+d.Subtitle : d.Title;
+            var entry=new MenuItem { Header=label, ToolTip=label, MaxWidth=310,
+                Style=(Style)FindResource("DarkMenuItemStyle"), IsChecked=d.IsDefault,
+                Tag=inputs ? "Input" : "Output" };
+            entry.Click+=(_,_)=> { menu.IsOpen=false; Dispatcher.BeginInvoke(()=>HandleSelectDefaultDevice(d.Id)); };
+            menu.Items.Add(entry);
+        }
+        return items.Count;
+    }
+
     private void OnTrayRightClick()
     {
         if (!_settings.TrayQuickMenu) { ToggleTrayFlyout(TrayFlyoutMode.Audio); return; }
         if (_isExplicitExit || _audioManager == null) return;
         if (_quickMenu?.IsOpen == true) { CloseQuickMenu(); return; }
         _trayFlyout?.HideFlyout();
+        _trayDisplay=DisplayInfo.Cursor();
         var menu = new ContextMenu
         {
             Style = (Style)Application.Current.FindResource("DarkContextMenuStyle"),
             Placement = PlacementMode.MousePoint,
-            MaxHeight = Math.Min(400, SystemParameters.WorkArea.Height * .75 / _uiScale),
-            LayoutTransform = new ScaleTransform(_uiScale, _uiScale)
+            MaxHeight = Math.Min(400, SystemParameters.WorkArea.Height * .75 / TrayScale),
+            LayoutTransform = new ScaleTransform(TrayScale, TrayScale)
         };
         _quickMenu = menu;
         var style = (Style)Application.Current.FindResource("DarkMenuItemStyle");
@@ -57,16 +75,18 @@ public partial class MainWindow
             menu.Items.Add(item);
             return item;
         }
-        var devices = _audioManager.GetActiveRenderDevices(_settings.RenderOrder);
-        foreach (var endpoint in devices)
-        {
-            var name = endpoint.HasSubtitle ? endpoint.Title + " · " + endpoint.Subtitle : endpoint.Title;
-            var entry = Entry(name, "Output", () => HandleSelectDefaultDevice(endpoint.Id));
-            entry.IsChecked = endpoint.IsDefault;
-        }
-        if (devices.Count == 0) Entry(Loc.Instance.NoActiveDevicesText,"Output",()=>{}).IsEnabled=false;
+        int inputs=FillDevices(menu,true);
+        if (inputs>0) menu.Items.Add(new Separator());
+        int outputs=FillDevices(menu,false);
+        if (inputs+outputs==0) Entry(Loc.Instance.NoActiveDevicesText,"Output",()=>{}).IsEnabled=false;
         menu.Items.Add(new Separator());
         Entry(Loc.Instance.ShowMain,"ShowMain",OnTrayMiddleClick);
+        Entry(Loc.Instance.SettingsTooltip,"DeviceSettings",()=> {
+            if (_trayFlyout==null || _trayIconHost==null) return;
+            _trayFlyout.OpenFlyout(Enum.Parse<TrayFlyoutMode>(_settings.TrayStart()),TrayScale,
+                _trayIconHost.TryGetIconScreenRect(out var rect) ? rect : null);
+            _trayFlyout.OpenPreferences();
+        });
         Entry(Loc.Instance.ExitLabel,"Exit",HandleExitApplication);
         menu.Opened += (_,_) =>
         {

@@ -15,6 +15,12 @@ internal static class Smoke
         ThemeManager.Initialize("Dark");
         try
         {
+            if (args is ["--perf"])
+            {
+                app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+                MeterRun.Run();
+                return;
+            }
             var main = new MainWindow(new AppSettings { LastTab = "Input" });
             var flyout = new TrayFlyoutWindow(main);
             foreach (var window in new Window[] { main, flyout })
@@ -24,6 +30,14 @@ internal static class Smoke
                 root.Arrange(new Rect(0, 0, window.Width, 600));
             }
             var popup = (Popup)main.FindName("SettingsPopup");
+            for (int i=0;i<main.PageButtons.Children.Count;i++)
+            {
+                ((RadioButton)main.PageButtons.Children[i]).IsChecked=true;
+                if (main.Pages.Children.Cast<UIElement>().Count(x=>x.Visibility==Visibility.Visible)!=1 ||
+                    main.Pages.Children[i].Visibility!=Visibility.Visible)
+                    throw new InvalidOperationException("Settings page mismatch.");
+            }
+            ((RadioButton)main.PageButtons.Children[2]).IsChecked=true;
             popup.Child.Measure(new Size(300, 700));
             var scale = (VolumeSlider)main.FindName("ScaleSlider");
             scale.ApplyTemplate();
@@ -51,7 +65,7 @@ internal static class Smoke
                 !main.CanDragFrom(main.AudioBody) || !main.CanDragFrom(main.MasterDeviceName))
                 throw new InvalidOperationException("Window drag target classification failed.");
             if (main.Settings.ReverseOrder || main.MasterSlider.RailHeight != 7 ||
-                main.MainMicSlider.RailHeight != 3.5 || flyout.TrayMasterSlider.RailHeight != 7)
+                main.MainMicSlider.RailHeight != 7 || flyout.TrayMasterSlider.RailHeight != 7)
                 throw new InvalidOperationException("Incorrect layout defaults or slider metrics.");
             CheckTabSizing(main, flyout);
             CheckMiniAndMedia(main);
@@ -67,7 +81,7 @@ internal static class Smoke
         static FrameworkElement Element(MainWindow window, string name) =>
             (FrameworkElement)window.FindName(name);
         var settings = main.Settings;
-        if (!settings.MediaCommands || !settings.MediaArtwork || settings.TrayQuickMenu || !settings.ShowMiniButton || settings.MiniPlayer)
+        if (!settings.MediaCommands || !settings.MediaArtwork || !settings.TrayQuickMenu || !settings.ShowMiniButton || settings.MiniPlayer)
             throw new InvalidOperationException("Unexpected defaults for new settings.");
         settings.LastTab = "Input";
         main.ApplyTabSelection("Input");
@@ -107,6 +121,19 @@ internal static class Smoke
         if (main.Width != 384 || settings.MiniPlayer || main.MiniToggle.Visibility != Visibility.Collapsed ||
             main.NavHost.Visibility != Visibility.Visible || main.TabInput.IsChecked != true)
             throw new InvalidOperationException("Disabling mini mode lost the previous tab.");
+        for (int loop=0;loop<30;loop++)
+        {
+            settings.MiniPlayer=true;
+            settings.MediaSeek=loop%2==0;
+            main.ApplyNewSettings();
+            if(main.MiniMicButton.Visibility!=Visibility.Visible || main.MiniBack.Visibility!=Visibility.Visible ||
+                (main.MediaButtons.SeekSpace.Visibility==Visibility.Visible)!=settings.MediaSeek)
+                throw new InvalidOperationException("Mini controls not restored.");
+            settings.MiniPlayer=false;
+            main.ApplyNewSettings();
+            if(main.TabInput.IsChecked!=true || main.MiniMicButton.Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException("Repeated mini switch.");
+        }
         Console.WriteLine("Mini player and media settings verified.");
     }
 

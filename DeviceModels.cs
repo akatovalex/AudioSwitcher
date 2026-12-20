@@ -64,13 +64,13 @@ public sealed class FavoriteEntry
     public EDataFlow Flow { get; set; }
 }
 
-public sealed class AppSettings
+public sealed partial class AppSettings
 {
     public int? WindowX { get; set; }
     public int? MiniX { get; set; }
     public int? MiniY { get; set; }
     public bool NormalMaximized { get; set; }
-    public bool TrayQuickMenu { get; set; }
+    public bool TrayQuickMenu { get; set; } = true;
     public bool MediaArtwork { get; set; } = true;
     public int? WindowY { get; set; }
     public string LastTab { get; set; } = "Mixer";

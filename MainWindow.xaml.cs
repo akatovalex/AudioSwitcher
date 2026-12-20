@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings;
     private readonly ObservableCollection<AppSessionVm> _appSessions = new();
     private readonly ObservableCollection<AppSessionVm> _hiddenAppSessions = new();
+    private readonly HashSet<uint> _visiblePeaks=new();
     private readonly Dictionary<uint, float> _peakBuffer = new(16);
     internal MediaSession Media { get; } = new();
     private readonly DispatcherTimer _mixerTimer;
@@ -97,10 +98,10 @@ public partial class MainWindow : Window
         SyncSettingsControls();
         if (SavedPosition is (not null, not null)) WindowStartupLocation = WindowStartupLocation.Manual;
 
-        double initialScale = Math.Clamp(_settings.UiScale, MinUiScale, MaxUiScale);
+        double initialScale = _settings.ScaleFor(Mode, ModeDisplay().Key);
         ScaleSlider.Value = Math.Round(initialScale * 100);
         ApplyUiScale(initialScale, clampToMonitor: false);
-        _popupScale = _uiScale;
+        _popupScale = SettingsPopup.PlacementTarget is not null && SettingsPopup.PlacementTarget != TopBarBorder ? TrayScale : _uiScale;
         SettingsPopupScaleTransform.ScaleX = _popupScale;
         SettingsPopupScaleTransform.ScaleY = _popupScale;
         _isUpdatingUi = false;
@@ -115,6 +116,7 @@ public partial class MainWindow : Window
         _meterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(75) };
         _meterTimer.Tick += (_, _) => { if (Mouse.Captured is not VolumeSlider) UpdateMeters(); };
 
+        ConfigureMeters();
         _audioChangeDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _audioChangeDebounceTimer.Tick += (_, _) =>
         {
@@ -146,6 +148,7 @@ public partial class MainWindow : Window
         _runtimeInitialized = true;
 
         _audioManager = new AudioManager();
+        Media.Audio=_audioManager;
         _devicesChangedHandler = () => Dispatcher.BeginInvoke(() =>
         {
             if (_isExplicitExit) return;
@@ -204,7 +207,10 @@ public partial class MainWindow : Window
         _trayFlyout?.HideFlyout();
 
         if (!IsVisible)
+        {
             Show();
+            RestoreModePosition();
+        }
 
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
@@ -257,6 +263,7 @@ public partial class MainWindow : Window
         if (Mouse.Captured is VolumeSlider slider) slider.ReleaseMouseCapture();
 
         CloseQuickMenu();
+        Media.Audio=null;
         Media.Dispose();
         _windowIconCache.Clear();
         _mixerTimer.Stop();
@@ -309,7 +316,7 @@ public partial class MainWindow : Window
         Application.Current.Shutdown();
     }
 
-    private void OnTrayLeftClick() { CloseQuickMenu(); ToggleTrayFlyout(TrayFlyoutMode.Mixer); }
+    private void OnTrayLeftClick() { CloseQuickMenu(); ToggleTrayFlyout(Enum.Parse<TrayFlyoutMode>(_settings.TrayStart())); }
     private void ToggleTrayFlyout(TrayFlyoutMode mode)
     {
         if (_trayFlyout == null || _trayIconHost == null) return;
@@ -328,7 +335,8 @@ public partial class MainWindow : Window
 
         _idleTrimTimer.Stop();
         TrayIconHost.RECT? rect = _trayIconHost.TryGetIconScreenRect(out var r) ? r : null;
-        _trayFlyout.OpenFlyout(mode, _uiScale, rect);
+        _trayDisplay=rect is { } r2 ? DisplayInfo.At(r2.Left,r2.Top) : DisplayInfo.Cursor();
+        _trayFlyout.OpenFlyout(mode, TrayScale, rect);
     }
 
     private void OnTrayWheelSteps(int steps)
@@ -481,7 +489,7 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => { if (!_isExplicitExit) MiniToggle_Click(this, new RoutedEventArgs()); });
             return IntPtr.Zero;
         }
-        PlacementMessage(msg);
+        PlacementMessage(msg,wParam);
         const int WM_GETMINMAXINFO = 0x0024;
         if (msg != WM_GETMINMAXINFO || lParam == IntPtr.Zero) return IntPtr.Zero;
         var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -504,6 +512,7 @@ public partial class MainWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         MatchWindowBackground();
+        DisplayInfo.Round(this);
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
             PresentationSource.FromVisual(this) is HwndSource source && !_snapInstalled)
         {
@@ -589,15 +598,37 @@ public partial class MainWindow : Window
     private void UpdateMainTimers()
     {
         bool shouldRunMixerTimers = !_isExplicitExit && IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+        MediaButtons.Suspend(!shouldRunMixerTimers);
         if (shouldRunMixerTimers)
         {
             if (!_mixerTimer.IsEnabled) _mixerTimer.Start();
-            if (!_meterTimer.IsEnabled) _meterTimer.Start();
+            if (_settings.NeedPeaks && !_meterTimer.IsEnabled) _meterTimer.Start();
         }
         else
         {
             if (_mixerTimer.IsEnabled) _mixerTimer.Stop();
             if (_meterTimer.IsEnabled) _meterTimer.Stop();
+        }
+    }
+
+    private void ConfigureMeters()
+    {
+        if (_meterTimer==null) return;
+        var options=_settings;
+        _meterTimer.Interval=TimeSpan.FromMilliseconds(options.ReduceLoad ? 150 : 75);
+        if (!options.NeedPeaks) _meterTimer.Stop();
+        else if (IsLoaded && IsVisible && WindowState!=WindowState.Minimized && !_meterTimer.IsEnabled) _meterTimer.Start();
+        foreach(var app in _appSessions) app.SetMeterMode(options);
+        foreach(var app in _hiddenAppSessions) app.SetMeterMode(options);
+        if (!options.SignalMeters)
+        {
+            MeterMotion.Show(MasterMeterTransform,0,options);
+            MeterMotion.Show(MainMicMeterTransform,0,options);
+        }
+        if (!options.HighlightActivity)
+        {
+            MasterCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
+            MainMicCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
         }
     }
 
@@ -611,20 +642,20 @@ public partial class MainWindow : Window
             ? 0f
             : _audioManager.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
-        MeterMotion.Show(MasterMeterTransform, _masterPeak);
-        MasterCard.BorderBrush = _masterPeak > 0.015
+        MeterMotion.Show(MasterMeterTransform, _masterPeak, _settings);
+        MasterCard.BorderBrush = _settings.HighlightActivity && _masterPeak > 0.015
             ? ThemeManager.GetBrush("AccentSoftBorderBrush")
             : ThemeManager.GetBrush("CardBorderBrush");
 
         // 2. Живой уровень микрофона
-        if (MainMicSection.Visibility == Visibility.Visible && MainMicSection.ActualHeight > 0)
+        if (MainMicSection.Visibility == Visibility.Visible && MainMicSection.ActualHeight >= 30 && MainMicSection.TranslatePoint(new Point(),AudioBody).Y < AudioBody.ActualHeight)
         {
             float rawMic = (_micDeviceId == null || _micMuted || _micPercent <= 0)
                 ? 0f
                 : _audioManager.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
             _micPeak = SmoothPeak(_micPeak, rawMic);
-            MeterMotion.Show(MainMicMeterTransform, _micPeak);
-            MainMicCard.BorderBrush = _micPeak > 0.015
+            MeterMotion.Show(MainMicMeterTransform, _micPeak, _settings);
+            MainMicCard.BorderBrush = _settings.HighlightActivity && _micPeak > 0.015
                 ? ThemeManager.GetBrush("CommsAccentBrush")
                 : ThemeManager.GetBrush("CardBorderBrush");
         }
@@ -634,10 +665,15 @@ public partial class MainWindow : Window
         bool updateHidden = MainHiddenAppsExpander.IsExpanded && _hiddenAppSessions.Count > 0;
         if (_appSessions.Count > 0 || updateHidden)
         {
-            _audioManager.GetSessionPeakLevels(_peakBuffer);
+            _visiblePeaks.Clear();
+            foreach (var row in _appSessions) if (row.OnScreen) _visiblePeaks.Add(row.ProcessId);
+            if (updateHidden)
+                foreach (var row in _hiddenAppSessions) if (row.OnScreen) _visiblePeaks.Add(row.ProcessId);
+            _audioManager.GetSessionPeakLevels(_peakBuffer,_visiblePeaks);
             for (int i = 0; i < _appSessions.Count; i++)
             {
                 var app = _appSessions[i];
+                if (!app.OnScreen) continue;
                 float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
                 app.UpdatePeakLevel(peak);
             }
@@ -647,6 +683,7 @@ public partial class MainWindow : Window
                 for (int i = 0; i < _hiddenAppSessions.Count; i++)
                 {
                     var app = _hiddenAppSessions[i];
+                    if (!app.OnScreen) continue;
                     float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
                     app.UpdatePeakLevel(peak);
                 }
@@ -669,14 +706,20 @@ public partial class MainWindow : Window
         _tabBottom = null;
         scale = Math.Clamp(Math.Round(scale, 2), MinUiScale, MaxUiScale);
         _uiScale = scale;
-        _settings.UiScale = scale;
+
 
         RootScaleTransform.ScaleX = scale;
         RootScaleTransform.ScaleY = scale;
-        ScaleResetBtn.Content = $"{(int)Math.Round(scale * 100)}%";
+
 
         double targetWidth = PreferredWidth;
-        double targetMinHeight = Math.Round((_miniActive ? 170 : 204) * scale + OuterBorderMargin);
+        double minimum=204+(_settings.MediaSeek && _settings.MediaCommands ? 14 : 0);
+        if (_miniActive)
+        {
+            MasterCard.Measure(new Size(MiniInnerWidth-8,double.PositiveInfinity));
+            minimum=30 + 4 + Math.Ceiling(MasterCard.DesiredSize.Height);
+        }
+        double targetMinHeight = Math.Ceiling(minimum * scale + OuterBorderMargin + 2);
 
         if (clampToMonitor && IsLoaded)
         {
@@ -713,7 +756,7 @@ public partial class MainWindow : Window
     private void ApplySettingsPopupScale()
     {
         _pendingPopupScaleUpdate = false;
-        _popupScale = _uiScale;
+        _popupScale = SettingsPopup.PlacementTarget is not null && SettingsPopup.PlacementTarget != TopBarBorder ? TrayScale : _uiScale;
         SettingsPopupScaleTransform.ScaleX = _popupScale;
         SettingsPopupScaleTransform.ScaleY = _popupScale;
 
@@ -726,11 +769,12 @@ public partial class MainWindow : Window
         var target = (FrameworkElement)SettingsPopup.PlacementTarget;
         bool tray = target != TopBarBorder;
         SettingsPopup.Placement = tray || _settings.ReverseOrder ? PlacementMode.Top : PlacementMode.Bottom;
-        SettingsPopup.HorizontalOffset = Math.Max(0, target.ActualWidth * _uiScale - SettingsPopupBaseWidth * _popupScale - 4);
+        SettingsPopup.HorizontalOffset = Math.Max(0, target.ActualWidth * (tray ? TrayScale : _uiScale) - SettingsPopupBaseWidth * _popupScale - 4);
         SettingsPopup.VerticalOffset = 0;
         double height = tray && Window.GetWindow(target) is TrayFlyoutWindow flyout
             ? flyout.MonitorHeight : GetCurrentMonitorWorkAreaDip().Height;
-        SettingsScroll.MaxHeight = Math.Max(120, (height * .78 - 32) / _popupScale);
+        DockPanel.SetDock(SettingsNav, tray || _settings.ReverseOrder ? Dock.Bottom : Dock.Top);
+        SettingsScroll.MaxHeight = Math.Clamp(height * .78 / _popupScale - 94,100,420);
     }
 
     private Rect GetCurrentMonitorWorkAreaDip()
@@ -808,9 +852,12 @@ public partial class MainWindow : Window
         MediaCheck.IsChecked = _settings.MediaCommands;
         ArtworkCheck.IsChecked = _settings.MediaArtwork;
         MiniPlayerCheck.IsChecked = _settings.ShowMiniButton;
+        SyncFeatures();
         ApplyNewSettings();
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
         AutostartCheck.IsEnabled = StartupManager.CanRegister;
+        AutostartCheck.ToolTip = StartupManager.BlockedByWindows() ?
+            (Loc.Instance.IsEnglish ? "Disabled in Windows startup apps" : "Отключено в параметрах автозагрузки Windows") : Loc.Instance.AutostartWindows;
         AutostartCheck.IsChecked = StartupManager.IsEnabled();
     }
 
@@ -860,7 +907,7 @@ public partial class MainWindow : Window
         UpdateTrayVisualsFromCached();
         ApplyMasterVisuals(_masterPercent, _masterMuted);
         ApplyMicVisuals(_micPercent, _micMuted);
-        _trayFlyout?.RefreshIfVisible(_uiScale);
+        _trayFlyout?.RefreshIfVisible(TrayScale);
     }
 
     private void OnLanguageChanged()
@@ -876,7 +923,7 @@ public partial class MainWindow : Window
         if (IsVisible && WindowState != WindowState.Minimized)
             RefreshCurrentView();
 
-        _trayFlyout?.RefreshIfVisible(_uiScale);
+        _trayFlyout?.RefreshIfVisible(TrayScale);
     }
 
     private void Tab_Checked(object sender, RoutedEventArgs e)
@@ -1025,6 +1072,7 @@ public partial class MainWindow : Window
     private void RefreshMixer()
     {
         if (_audioManager == null || VolumeBusy) return;
+        MediaButtons.RefreshOverlay();
 
         _isUpdatingUi = true;
         try
@@ -1087,13 +1135,15 @@ public partial class MainWindow : Window
                 _settings.FavoriteApps,
                 _settings.HiddenApps,
                 _settings.AppOrder,
-                cacheMeters: true);
+                cacheMeters: _settings.NeedPeaks);
 
             bool sizeChanged = groups.Visible.Count != _appSessions.Count ||
                 groups.Hidden.Count != _hiddenAppSessions.Count || (NoAppsText.Visibility == Visibility.Visible) !=
                 (groups.Visible.Count == 0 && groups.Hidden.Count == 0);
             SyncAppCollection(_appSessions, groups.Visible);
             SyncAppCollection(_hiddenAppSessions, groups.Hidden);
+            foreach(var app in _appSessions) app.SetMeterMode(_settings);
+            foreach(var app in _hiddenAppSessions) app.SetMeterMode(_settings);
 
             NoAppsText.Visibility = (_appSessions.Count == 0 && _hiddenAppSessions.Count == 0)
                 ? Visibility.Visible
@@ -1202,6 +1252,8 @@ public partial class MainWindow : Window
         if ((DateTime.UtcNow - _settingsPopupClosedAt).TotalMilliseconds < 200)
             return;
 
+        _editing=target==TopBarBorder ? Mode : SurfaceMode.Tray;
+        _editDisplay=target==TopBarBorder ? DisplayInfo.For(this).Key : (_trayDisplay ?? DisplayInfo.Cursor()).Key;
         SettingsPopup.PlacementTarget = target;
         _isUpdatingUi = true;
         SyncSettingsControls();
@@ -1218,51 +1270,6 @@ public partial class MainWindow : Window
         _settingsPopupClosedAt = DateTime.UtcNow;
         CommitDeferredPopupScale();
 
-        SaveWindowPosition();
-        SettingsStore.Save(_settings);
-    }
-
-    private void ScaleSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_isUpdatingUi) return;
-
-        _manualHeightOverride = false;
-        ApplyUiScale(e.NewValue / 100.0, clampToMonitor: true);
-
-        if (ScaleSlider.IsMouseCaptured)
-        {
-            _pendingPopupScaleUpdate = true;
-        }
-        else
-        {
-            _trayFlyout?.RefreshIfVisible(_uiScale);
-            ApplySettingsPopupScale();
-            SettingsStore.Save(_settings);
-        }
-    }
-
-    private void ScaleSlider_DragFinished(object? sender, EventArgs e) => CommitDeferredPopupScale();
-
-    private void CommitDeferredPopupScale()
-    {
-        if (!_pendingPopupScaleUpdate) return;
-
-        _trayFlyout?.RefreshIfVisible(_uiScale);
-        ApplySettingsPopupScale();
-        SaveWindowPosition();
-        SettingsStore.Save(_settings);
-    }
-
-    private void ScaleReset_Click(object sender, RoutedEventArgs e)
-    {
-        _manualHeightOverride = false;
-        _isUpdatingUi = true;
-        ScaleSlider.Value = 100;
-        _isUpdatingUi = false;
-
-        ApplyUiScale(1.0, clampToMonitor: true);
-        _trayFlyout?.RefreshIfVisible(_uiScale);
-        ApplySettingsPopupScale();
         SaveWindowPosition();
         SettingsStore.Save(_settings);
     }
@@ -1289,7 +1296,7 @@ public partial class MainWindow : Window
         var order = LayoutOrder.For(reverse, TabInput.IsChecked == true);
         Grid.SetRow(TopBarBorder, order.Bar);
         Grid.SetRow(AudioBody, 1 - order.Bar);
-        RootContentGrid.RowDefinitions[order.Bar].Height = new GridLength(_miniActive ? 34 : 48);
+        RootContentGrid.RowDefinitions[order.Bar].Height = new GridLength(_miniActive ? 30 : 48);
         RootContentGrid.RowDefinitions[1 - order.Bar].Height = new GridLength(1, GridUnitType.Star);
         TopBarBorder.CornerRadius = reverse ? new(0, 0, 14, 14) : new(14, 14, 0, 0);
         TopBarBorder.BorderThickness = reverse ? new(0, 1, 0, 0) : new(0, 0, 0, 1);
@@ -1302,7 +1309,7 @@ public partial class MainWindow : Window
         ApplyMiniVisibility();
         // The last list item already includes its own bottom spacing.
         MasterCard.Margin = _miniActive ? new Thickness(0) : CardGap(order.Speaker);
-        MainMicSection.Margin = CardGap(order.Microphone);
+
         static Thickness CardGap(int row) => row == 0 ? new(0,0,0,9) : new(0,9,0,0);
         MoveSection(AppStack, MainHiddenAppsExpander, reverse);
         MoveSection(DeviceStack, DisabledExpander, reverse);
@@ -1348,9 +1355,13 @@ public partial class MainWindow : Window
         PinButton.Background = _settings.AlwaysOnTop ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
         MediaButtons.Configure(Media, _settings);
         ArtworkCheck.IsEnabled = _settings.MediaCommands;
+        MediaSeekCheck.IsEnabled=MiniVolumeCheck.IsEnabled=_settings.MediaCommands;
         _trayFlyout?.ApplyMediaSettings();
         MiniToggle.Visibility = _settings.ShowMiniButton ? Visibility.Visible : Visibility.Collapsed;
+        bool changingMode=_settings.MiniPlayer!=_miniActive;
         SetMiniMode(_settings.MiniPlayer);
+        if (!changingMode && IsLoaded && (_miniActive || IsVisible)) ApplyUiScale(_uiScale,false);
+        ConfigureMeters();
         MiniToggle.Background = _miniActive ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
     }
 
@@ -1409,12 +1420,12 @@ public partial class MainWindow : Window
         _miniActive = enabled;
         MediaButtons.Compact(enabled);
         NavHost.Visibility = NavigationPills.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
-        MiniDevicesButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        MiniBack.Visibility = MiniMicButton.Visibility = MiniDevicesButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         MaximizeButton.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         MiniGlyph.Data = Geometry.Parse(enabled ? "M1,1H15V12H1Z M4,8V4H9 M4,4L10,10" : "M1,1H15V12H1Z M8,6H13V10H8Z");
 
         RootContentGrid.MaxWidth = enabled ? MiniInnerWidth : BaseInnerWidth;
-        AudioBody.Margin = enabled ? new Thickness(5, 3, 5, 5) : new Thickness(11, 10, 11, 11);
+        AudioBody.Margin = enabled ? new Thickness(4, 1, 4, 3) : new Thickness(11, 10, 11, 11);
         MasterCard.Padding = enabled ? new Thickness(8, 5, 8, 5) : new Thickness(10, 8, 10, 8);
 
         if (enabled)
@@ -1427,7 +1438,7 @@ public partial class MainWindow : Window
             ApplyTabSelection(_beforeMiniTab ?? _settings.LastTab);
             _beforeMiniTab = null;
         }
-        ApplyUiScale(_settings.UiScale, clampToMonitor: IsLoaded);
+        ApplyUiScale(_settings.ScaleFor(Mode,ModeDisplay().Key), clampToMonitor: IsLoaded);
         if (!enabled && !_priorBounds.IsEmpty && (_priorExternal || _priorManual || _priorMaximized))
         {
             _applyingScale = true;
@@ -1458,15 +1469,10 @@ public partial class MainWindow : Window
 
     private void MiniDevices_Click(object sender, RoutedEventArgs e)
     {
-        if (_audioManager == null) return;
-        var menu = new ContextMenu { PlacementTarget = MiniDevicesButton };
-        foreach (var device in _audioManager.GetActiveRenderDevices(_settings.RenderOrder))
-        {
-            var id = device.Id;
-            var item = new MenuItem { Header = device.Title, IsCheckable = true, IsChecked = device.IsDefault };
-            item.Click += (_, _) => HandleSelectDefaultDevice(id);
-            menu.Items.Add(item);
-        }
+        if (_audioManager == null || sender is not Button button) return;
+        var menu = new ContextMenu { PlacementTarget = button, Style=(Style)FindResource("DarkContextMenuStyle"),
+            LayoutTransform=new ScaleTransform(_uiScale,_uiScale), MaxHeight=320 };
+        FillDevices(menu,sender==MiniMicButton);
         if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = Loc.Instance.NoActiveDevicesText, IsEnabled = false });
         menu.Closed += (_, _) => { menu.Items.Clear(); menu.PlacementTarget = null; };
         menu.IsOpen = true;
@@ -1493,7 +1499,9 @@ public partial class MainWindow : Window
         if (_isUpdatingUi) return;
 
         bool target = AutostartCheck.IsChecked == true;
-        if (!StartupManager.SetEnabled(target))
+        if (StartupManager.SetEnabled(target))
+        { _settings.LaunchOnLogin=target; SettingsStore.Save(_settings); }
+        else
         {
             _isUpdatingUi = true;
             AutostartCheck.IsChecked = StartupManager.IsEnabled();
@@ -2086,11 +2094,14 @@ public partial class MainWindow : Window
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
+        DisplayInfo.Clear();
+        if (_trayFlyout?.IsVisible==true) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,RefreshTrayDisplay);
         _tabBottom = null;
         if (!IsLoaded) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             if (!IsLoaded || !IsVisible || WindowState != WindowState.Normal) return;
+            if (!_nativeMove && !_restoreQueued) ApplyDisplayScale(DisplayInfo.For(this));
             if (SettingsPopup.IsOpen) UpdateSettingsPopupOffset();
             QueueFit();
         });

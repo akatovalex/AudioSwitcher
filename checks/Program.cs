@@ -2,6 +2,7 @@ using AudioSwitch;
 using System.Text.Json;
 using System.Xml.Linq;
 
+if (args.Contains("--bench")) { MeterBench.Run(); return; }
 int total = 0;
 void Check(bool ok, string name)
 {
@@ -10,8 +11,8 @@ void Check(bool ok, string name)
 }
 var settings = JsonSerializer.Deserialize<AppSettings>("""{"Language":"EN","HiddenApps":["music"],"DoubleClickTracks":true,"DoubleClickTray":false}""")!;
 Check(!settings.ReverseOrder && !settings.DeviceMenu && settings.HiddenApps.Single()=="music", "Legacy settings");
-Check(!settings.MiniPlayer && settings.MediaCommands && settings.MediaArtwork && settings.ShowMiniButton && !settings.TrayQuickMenu, "New defaults");
-settings.TrayQuickMenu = true;
+Check(!settings.MiniPlayer && settings.MediaCommands && settings.MediaArtwork && settings.ShowMiniButton && settings.TrayQuickMenu, "New defaults");
+settings.TrayQuickMenu = false;
 settings.MediaArtwork = false;
 settings.MiniX = -200;
 settings.MiniY = 130;
@@ -23,7 +24,7 @@ settings.DeviceMenu = true;
 var json = JsonSerializer.Serialize(settings);
 Check(!json.Contains("DoubleClick"), "Retired settings discarded");
 var saved = JsonSerializer.Deserialize<AppSettings>(json)!;
-Check(saved.TrayQuickMenu && !saved.MediaArtwork && saved.MediaCommands, "Menu and artwork independent");
+Check(!saved.TrayQuickMenu && !saved.MediaArtwork && saved.MediaCommands, "Menu and artwork independent");
 Check(saved.MiniX == -200 && saved.MiniY == 130 && saved.WindowX == 102 && saved.WindowY == -720, "Separate placement");
 Check(saved.ReverseOrder && saved.DeviceMenu && !saved.ShowMiniButton, "Persist both settings");
 Check(LayoutOrder.ClampOrigin(-2100,400,-1920,0)==-1920 && LayoutOrder.ClampOrigin(-130,400,-1920,0)==-400, "Signed monitor edges");
@@ -168,7 +169,77 @@ Check(LayoutOrder.ScreenPoint(0xFF38FC18L) == (-1000, -200), "Signed mouse coord
 Check(LayoutOrder.ScreenPoint(0x03840780L) == (1920, 900), "Screen point unpacking");
 Check((string?)Find(main,"MasterSlider").Attribute("RailHeight")=="7" &&
       (string?)Find(tray,"TrayMasterSlider").Attribute("RailHeight")=="7","Double output slider thickness");
-Check(Find(main,"MiniToggle").Parent == Find(main,"PinButton").Parent, "Mini and pin share toolbar");
+Check(Find(main,"MiniToggle").ElementsBeforeSelf().Last()==Find(main,"TabInput") &&
+      Find(main,"MiniToggle").Parent!=Find(main,"PinButton").Parent, "Fourth main action");
+Check(Find(tray,"TrayMini").ElementsBeforeSelf().Last()==Find(tray,"NavMicrophones"), "Fourth tray action");
+Check(Find(main,"Pages").Elements().Count()==6 && Find(main,"PageButtons").Elements().Count()==6,"Settings pages");
+Check(Find(main,"MiniMicButton").Attribute("Click")?.Value=="MiniDevices_Click","Mini microphone menu");
+Check(Find(strip,"SeekBar").Attribute("DragFinished")?.Value=="PositionFinished" &&
+    Find(strip,"MediaVolume").Attribute("RailHeight")?.Value=="2","Playback controls");
+Check(Find(main,"MainMicSlider").Attribute("RailHeight")?.Value=="7" &&
+    Find(tray,"TrayMicSlider").Attribute("RailHeight")?.Value=="7","Double mic rail");
+foreach(var doc in new[]{main,tray})
+    Check(doc.Descendants().Count(node=>node.Name.LocalName=="SignalBar")==2,"App and hidden meters");
+var legacy=JsonSerializer.Deserialize<AppSettings>("""{"UiScale":1.45,"TrayQuickMenu":false,"ShowMiniButton":false,"LastTab":"Output","MediaArtwork":false}""")!;
+Check(!legacy.TrayQuickMenu && !legacy.ShowMiniButton && !legacy.MediaArtwork && legacy.LaunchOnLogin==null,"Explicit legacy options");
+Check(legacy.RememberTray && legacy.HighlightActivity && legacy.SignalMeters && legacy.MiniVolume &&
+      !legacy.MediaSeek && !legacy.ReduceLoad && !legacy.ScaleByDisplay && legacy.UnifiedScale,"Missing preferences default");
+Check(legacy.TrayStart()=="Mixer" && legacy.LastTab=="Output","Independent tray tab");
+legacy.LastTrayTab="Microphones";
+Check(legacy.TrayStart()=="Microphones","Restore last tray mode");
+legacy.RememberTray=false;
+Check(legacy.TrayStart()=="Mixer" && legacy.LastTrayTab=="Microphones","Ignore stored tab");
+legacy.RememberTray=true;
+legacy.LastTrayTab="42";
+Check(legacy.TrayStart()=="Mixer","Invalid tab fallback");
+foreach(var mode in Enum.GetValues<SurfaceMode>()) Check(legacy.ScaleFor(mode,"A")==1.45,"Migration zoom");
+legacy.UnifiedScale=false;
+legacy.SetScale(SurfaceMode.Mini,"A",1.15);
+legacy.SetScale(SurfaceMode.Tray,"B",1.25);
+Check(legacy.ScaleFor(SurfaceMode.Main,"B")==1.45 && legacy.ScaleFor(SurfaceMode.Mini,"B")==1.15 && legacy.ScaleFor(SurfaceMode.Tray,"A")==1.25,"Independent global zoom");
+legacy.ScaleByDisplay=true;
+legacy.SetScale(SurfaceMode.Mini,"A",1.75);
+legacy.SetScale(SurfaceMode.Mini,"B",.9);
+legacy.SetScale(SurfaceMode.Tray,"A",1.35);
+legacy.LaunchOnLogin=false;
+legacy=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(legacy))!;
+Check(legacy.LaunchOnLogin==false && legacy.ScaleFor(SurfaceMode.Mini,"A")==1.75 && legacy.ScaleFor(SurfaceMode.Mini,"B")==.9 && legacy.ScaleFor(SurfaceMode.Tray,"A")==1.35,"Per-display roundtrip");
+legacy.UnifiedScale=true;
+legacy.SetScale(SurfaceMode.Main,"A",1.6);
+Check(legacy.ScaleFor(SurfaceMode.Tray,"A")==1.6 && legacy.ScaleFor(SurfaceMode.Mini,"B")==1.45,"Common per display");
+legacy.UnifiedScale=false;
+legacy.ScaleByDisplay=false;
+Check(legacy.ScaleFor(SurfaceMode.Mini,"A")==1.15,"Global profile preserved");
+Check(AppSettings.ValidScale(double.NaN)==1 && AppSettings.ValidScale(9)==1.8 && AppSettings.ValidScale(-3)==.8,"Zoom validation");
+foreach(int startX in new[]{-3840,0,2560})
+foreach(int span in new[]{0,816,1540,3300})
+foreach(double fraction in new[]{0,.25,.5,1})
+{
+    int pos=SavedDisplay.Origin(fraction,startX,span);
+    Check(pos>=startX && pos<=startX+span && SavedDisplay.Origin(SavedDisplay.Ratio(pos,startX,span),startX,span)==pos,"No placement drift");
+}
+Check(SavedDisplay.Origin(1,-1920,1650)==-270 && SavedDisplay.Origin(.5,0,1100)==550,"Changed display");
+Check(LayoutOrder.MicSpace(73,90)==0 && LayoutOrder.MicSpace(74,90)==30 && LayoutOrder.MicSpace(110,90)==66 && LayoutOrder.MicSpace(200,90)==90,"Mic priority");
+Check(!new SeekRange(0,0,0,0,0).Valid && !new SeekRange(0,100,0,0,60).Valid &&
+      !new SeekRange(0,100,0,100,101).Valid && !new SeekRange(0,long.MaxValue,0,long.MaxValue,1).Valid,"No seek on unknown/live data");
+var range=new SeekRange(100,1100,200,1000,350);
+Check(range.Valid && range.Fraction==.25 && range.Target(0)==200 && range.Target(.75)==850 && range.Target(1)==1000,"Bounded seek with offset");
+Check(MediaIdentity.Matches("Vendor!Player","Vendor!Player",null) && MediaIdentity.Matches("player.exe",null,"player.exe"),"Exact identity");
+Check(!MediaIdentity.Matches("player",null,"player.exe") && !MediaIdentity.Matches("","",null) &&
+    !MediaIdentity.Matches("player.exe","browser.exe","otherplayer.exe"), "Avoid guesses");
+Check(MediaIdentity.Merge(null,12)==12 && MediaIdentity.Merge(12,12)==12 && MediaIdentity.Merge(12,23)==0 && MediaIdentity.Merge(0,23)==0,"Ambiguous media PID");
+Check(SignalMath.Similar(56,185,240,59,183,246) && !SignalMath.Similar(16,185,129,56,189,248),"Correct similar colors only");
+foreach(int hz in new[]{60,120,144,240})
+{
+    double prev=0;
+    for(int frame=0;frame<=hz/10;frame++)
+    {
+        double current=SignalMath.Blend(0,1,frame*1000d/hz);
+        Check(current>=prev && current<=1,"Stable signal interpolation");
+        prev=current;
+    }
+    Check(prev==1,"Target reached");
+}
 var scale=Find(main,"ScaleSlider");
 Check(scale.Name.LocalName=="VolumeSlider" && (string?)scale.Attribute("IsMoveToPointEnabled")=="False" &&
       (string?)scale.Attribute("Minimum")=="80" && (string?)scale.Attribute("Maximum")=="180" &&
