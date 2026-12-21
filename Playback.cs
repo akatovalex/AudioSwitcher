@@ -64,19 +64,44 @@ public partial class MediaStrip
         Connect();
     }
 
-    private void CaptionSized(object sender,SizeChangedEventArgs e) => Marquee();
-    private void Marquee()
+    private double _scrollDistance;
+
+    private void CaptionSized(object sender,SizeChangedEventArgs e)
     {
+        if (e.WidthChanged) Marquee();
+    }
+
+    private void Marquee(bool restart=false)
+    {
+        bool enabled=_connected && _hasMedia && IsVisible && !_suspended && _options?.ScrollMediaTitle==true;
+        double distance=TitleMotion.Distance(enabled,TitleLine.ActualWidth,TitleClip.ActualWidth);
+        // Reapplying settings or measuring the same track must not reset its phase.
+        if (distance==_scrollDistance && (!restart || distance==0)) return;
+        _scrollDistance=distance;
         TitleOffset.BeginAnimation(TranslateTransform.XProperty,null);
-        double overflow=TitleLine.ActualWidth-TitleClip.ActualWidth;
-        if (!_connected || !IsVisible || _suspended || TitleClip.ActualWidth<1 || overflow<1) return;
-        var journey=TimeSpan.FromSeconds(Math.Max(1.2,overflow/30));
-        var hold=TimeSpan.FromSeconds(1.6);
-        var move=new DoubleAnimationUsingKeyFrames { RepeatBehavior=RepeatBehavior.Forever, AutoReverse=true };
+        if (distance==0)
+        {
+            TitleRepeat.Visibility=Visibility.Collapsed;
+            TitleTrack.ClearValue(TextOptions.TextHintingModeProperty);
+            TitleTrack.ClearValue(TextOptions.TextRenderingModeProperty);
+            return;
+        }
+        TitleRepeat.Visibility=Visibility.Visible;
+        TextOptions.SetTextHintingMode(TitleTrack,TextHintingMode.Animated);
+        TextOptions.SetTextRenderingMode(TitleTrack,TextRenderingMode.Grayscale);
+        TitleOffset.BeginAnimation(TranslateTransform.XProperty,CreateTitleAnimation(distance));
+    }
+
+    internal static DoubleAnimationUsingKeyFrames CreateTitleAnimation(double distance)
+    {
+        // Let WPF schedule frames. Keep velocity independent of the refresh rate.
+        var hold=TimeSpan.FromSeconds(TitleMotion.PauseSeconds);
+        var end=hold+TimeSpan.FromSeconds(TitleMotion.TravelSeconds(distance));
+        var move=new DoubleAnimationUsingKeyFrames { RepeatBehavior=RepeatBehavior.Forever, Duration=new Duration(end) };
         move.KeyFrames.Add(new LinearDoubleKeyFrame(0,KeyTime.FromTimeSpan(hold)));
-        move.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow,KeyTime.FromTimeSpan(hold+journey)));
-        move.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow,KeyTime.FromTimeSpan(hold+journey+hold)));
-        TitleOffset.BeginAnimation(TranslateTransform.XProperty,move);
+        move.KeyFrames.Add(new LinearDoubleKeyFrame(-distance,KeyTime.FromTimeSpan(end)));
+        move.Freeze();
+        return move;
     }
 
     internal void ResetSource()

@@ -712,16 +712,16 @@
                                        VerticalAlignment="Center" Margin="5,0,0,0" FontSize="11"
                                        Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextMutedBrush}"/>
                         </Grid>
-                        <DockPanel Margin="0,3,0,0">
+                        <Grid Margin="0,3,0,0">
                             <Button x:Name="TrayMasterLoudnessBtn"
-                                    DockPanel.Dock="Right"
+                                    Panel.ZIndex="1" HorizontalAlignment="Right"
                                     Width="22" Height="22"
                                     Background="Transparent"
                                     BorderThickness="0"
                                     Cursor="Hand"
                                     Click="MasterLoudness_Click"
                                     Margin="4,0,2,0"
-                                    VerticalAlignment="Center">
+                                    VerticalAlignment="Top">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
@@ -744,7 +744,7 @@
                                 </Viewbox>
                             </Button>
                             <local:MediaStrip x:Name="TrayMedia"/>
-                        </DockPanel>
+                        </Grid>
                     </StackPanel>
                 </Border>
                 <ScrollViewer Grid.Row="2" Visibility="Collapsed" x:Name="DeviceScroll" VerticalScrollBarVisibility="Auto">

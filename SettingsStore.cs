@@ -148,20 +148,13 @@ public static class StartupManager
 
     public static bool CanRegister => GetSafeExePath() != null;
 
-    // Only an absent preference is migrated. Never rewrite a registered path
-    // or override a subsequent change made in Windows at every launch.
+    // On first launch only read any existing per-user registration. The
+    // settings switch is the only place allowed to change Windows startup.
     internal static void Initialize(AppSettings settings)
     {
         if (settings.LaunchOnLogin.HasValue || !CanRegister) return;
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
-            if (BlockedByWindows()) settings.LaunchOnLogin=false;
-            else if (key?.GetValue(AppValueName)!=null) settings.LaunchOnLogin=IsEnabled();
-            else settings.LaunchOnLogin = SetEnabled(true);
-            SettingsStore.Save(settings);
-        }
-        catch (Exception) { }
+        settings.LaunchOnLogin=IsEnabled() && !BlockedByWindows();
+        SettingsStore.Save(settings);
     }
 
     internal static bool BlockedByWindows()

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
+using System.Windows.Media.Animation;
 
 internal static class Smoke
 {
@@ -71,10 +72,86 @@ internal static class Smoke
             CheckPriorities();
             CheckTabSizing(main, flyout);
             CheckMiniAndMedia(main);
+            CheckTransportLayout();
             if (args is ["--screenshots", var path]) Screenshots.Write(path);
             Console.WriteLine("WPF windows, settings, icons and scale template loaded.");
         }
         finally { ThemeManager.Shutdown(); }
+    }
+
+    // Use detached visuals so no real media session or registry mutation is needed.
+    private static void CheckTransportLayout()
+    {
+        // A detached visual has no presentation source driving its next measure.
+        // Size the actual card row explicitly and process invalidations synchronously.
+        static void Layout(Grid host,MediaStrip strip,double width)
+        {
+            host.Width=width;
+            ContentHeight.InvalidatePath(strip.TitleText,host);
+            ContentHeight.InvalidatePath(strip.DurationText,host);
+            host.Measure(new Size(width,double.PositiveInfinity));
+            host.Arrange(new Rect(0,0,width,host.DesiredSize.Height));
+            host.UpdateLayout();
+        }
+
+        var options=new AppSettings();
+        var window=new MainWindow(options);
+        var tray=new TrayFlyoutWindow(window);
+        foreach (bool compact in new[]{false,true})
+        foreach (bool above in new[]{false,true})
+        {
+            options.MiniPlayer=compact;
+            options.MiniTitleAbove=compact ? above : !above;
+            options.StandardTitleAbove=compact ? !above : above;
+            window.ApplyNewSettings();
+            tray.ApplyMediaSettings();
+            tray.ApplyTabLayout(compact ? TrayFlyoutMode.Mini : TrayFlyoutMode.Audio);
+            foreach (var strip in new[]{window.MediaButtons,tray.TrayMedia})
+            {
+                var host=(Grid)strip.Parent;
+                bool main=strip==window.MediaButtons;
+                double width=main && compact ? 222 : 306;
+                string label=$"{(main ? "Window" : "Tray")} mini={compact}, above={above}";
+                strip.Display(new string('W',80),"Test artist",true,null,true);
+                strip.ShowTimeline(true,true);
+                strip.PositionText.Text="1:02";
+                strip.DurationText.Text="3:57";
+                Layout(host,strip,width);
+
+                double viewport=strip.TitleClip.ActualWidth;
+                double line=strip.TitleLine.ActualWidth;
+                double track=strip.TitleTrack.ActualWidth;
+                double right=strip.DurationText.TranslatePoint(new Point(strip.DurationText.ActualWidth,0),host).X;
+                string sizes=$"{label}, host={host.ActualWidth:F2}, viewport={viewport:F2}, text={line:F2}, track={track:F2}, end={right:F2}";
+                Console.WriteLine(sizes);
+                if (Grid.GetRow(strip.Commands)!=(above ? 1 : 0) || viewport<20 ||
+                    strip.Commands.ActualWidth<=0 || strip.Artwork.ActualWidth<=0)
+                    throw new InvalidOperationException("Transport layout. "+sizes);
+                double distance=TitleMotion.Distance(true,line,viewport);
+                if (distance<=0 || line<=viewport || viewport>=width || track+1<line || !strip.TitleClip.ClipToBounds)
+                    throw new InvalidOperationException("Long title or viewport measured incorrectly. "+sizes);
+                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || strip.SeekSpace.ActualWidth<host.ActualWidth-1)
+                    throw new InvalidOperationException("Seek row does not span the card. "+sizes);
+
+                var animation=MediaStrip.CreateTitleAnimation(distance);
+                if (Timeline.GetDesiredFrameRate(animation).HasValue ||
+                    animation.KeyFrames.Count!=2 || animation.KeyFrames[1] is not LinearDoubleKeyFrame slide ||
+                    slide.Value!=-distance || animation.KeyFrames[0].KeyTime.TimeSpan!=TimeSpan.FromSeconds(5) ||
+                    Math.Abs((slide.KeyTime.TimeSpan.TotalSeconds-5)*TitleMotion.Speed-distance)>.001)
+                    throw new InvalidOperationException("Title animation pace or endpoint changed. "+sizes);
+
+                strip.Display("Hi","",true,null,true);
+                Layout(host,strip,width);
+                double shortWidth=strip.TitleLine.ActualWidth;
+                if (shortWidth<=0 || shortWidth>=viewport || Math.Abs(strip.TitleClip.ActualWidth-viewport)>1 ||
+                    TitleMotion.Distance(true,shortWidth,strip.TitleClip.ActualWidth)!=0)
+                    throw new InvalidOperationException($"Short title shifted viewport. Text={shortWidth:F2}, now={strip.TitleClip.ActualWidth:F2}. "+sizes);
+                strip.Display("","",null,null,false);
+                if (strip.SeekSpace.Visibility!=Visibility.Collapsed || Grid.GetRow(strip.Commands)!=0)
+                    throw new InvalidOperationException("Idle transport reserved a caption row. "+sizes);
+            }
+        }
+        Console.WriteLine("Mini and normal caption positions and full-width seek row verified.");
     }
 
     // Reserve all 3 app rows before allocating space to the secondary mic.
@@ -142,9 +219,22 @@ internal static class Smoke
             main.MasterHeader.Visibility!=Visibility.Collapsed || main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Idle player must not reserve cover, seek or label space.");
         media.Display("Track","Artist",true,null,true);
-        if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height>40 ||
+        if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height!=48 || Grid.GetRow(media.Commands)!=1 ||
             media.TitleLine.Orientation!=Orientation.Horizontal || media.ArtistSeparator.Visibility!=Visibility.Visible)
-            throw new InvalidOperationException("Missing cover placeholder or inline caption.");
+            throw new InvalidOperationException("Missing mini cover or caption above commands.");
+        if (!Equals(media.TitleClip.ToolTip,"Track · Artist"))
+            throw new InvalidOperationException("Media tooltip lacks a title or artist.");
+        settings.MiniTitleAbove=false;
+        settings.MiniSignalMeter=false;
+        settings.ScrollMediaTitle=false;
+        main.MasterMeterTransform.ScaleX=.75;
+        main.ApplyNewSettings();
+        if (media.Surface.Height!=34 || Grid.GetRow(media.Commands)!=0 || main.MasterMeterTransform.ScaleX!=0 ||
+            media.TitleRepeat.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Compact line, static caption or disabled mini meter.");
+        settings.MiniTitleAbove=settings.MiniSignalMeter=settings.ScrollMediaTitle=true;
+        main.ApplyNewSettings();
+        if (Grid.GetRow(media.Commands)!=1) throw new InvalidOperationException("Mini caption setting not restored.");
         var demo=new System.Windows.Media.DrawingImage();
         media.Display("Song","Channel",false,demo,true);
         if (media.Artwork.Background is not System.Windows.Media.ImageBrush)

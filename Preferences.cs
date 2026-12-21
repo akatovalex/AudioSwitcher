@@ -63,6 +63,13 @@ public sealed partial class AppSettings
     public bool ReduceLoad { get; set; }
     public bool MiniShowDeviceName { get; set; }
     public bool MiniShowPercent { get; set; }
+    public bool MiniSignalMeter { get; set; } = true;
+    public bool MiniTitleAbove { get; set; } = true;
+    public bool StandardTitleAbove { get; set; }
+    public bool ScrollMediaTitle { get; set; } = true;
+    internal bool TitleAbove(bool mini) => mini ? MiniTitleAbove : StandardTitleAbove;
+    internal bool SignalMetersFor(bool mini) => SignalMeters && (!mini || MiniSignalMeter);
+    internal bool NeedPeaksFor(bool mini) => SignalMetersFor(mini) || HighlightActivity;
     public bool MediaSeek { get; set; } = true;
     public bool HideSeekUntilHover { get; set; } = true;
 
@@ -149,4 +156,16 @@ internal readonly record struct OutputLabels(bool Name, bool HeaderPercent, bool
         bool percent=!mini || settings.MiniShowPercent;
         return new(name,name && percent,!name && percent);
     }
+}
+
+// One complete copy rolls out as its twin reaches the same starting position.
+internal static class TitleMotion
+{
+    public const double Gap=28;
+    public const double PauseSeconds=5;
+    public const double Speed=16;
+    internal static double TravelSeconds(double distance) => distance/Speed;
+
+    internal static double Distance(bool enabled,double textWidth,double viewport) =>
+        enabled && double.IsFinite(textWidth) && viewport>=1 && textWidth-viewport>=1 ? textWidth+Gap : 0;
 }

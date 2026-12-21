@@ -13,6 +13,25 @@ using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPl
 
 namespace AudioSwitch;
 
+// The star column determines the viewport. Neither the text nor its duplicate
+// may ask the parent for more width, even during an unconstrained measure pass.
+public sealed class CaptionViewport : Decorator
+{
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (Child is not { } track) return default;
+        track.Measure(new Size(double.PositiveInfinity,availableSize.Height));
+        return new Size(0,track.DesiredSize.Height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (Child is { } track)
+            track.Arrange(new Rect(0,0,track.DesiredSize.Width,finalSize.Height));
+        return finalSize;
+    }
+}
+
 public partial class MediaStrip : UserControl
 {
     private static readonly Geometry Play = Glyph("M1,0 L12,7 L1,14Z");
@@ -34,7 +53,7 @@ public partial class MediaStrip : UserControl
         AlignTransport();
     }
 
-    private void AlignTransport()
+    internal void AlignTransport()
     {
         double height=Surface.Height+(SeekSpace.Visibility==Visibility.Visible ? SeekSpace.Height : 0);
         if (Height!=height)
@@ -42,17 +61,21 @@ public partial class MediaStrip : UserControl
             Height=height;
             if (_card!=null) ContentHeight.InvalidatePath(this,_card);
         }
-        // The loudness button is a sibling of this control and stays on the transport line.
+        // Reserve only the upper part of the card for the loudness action.
+        // The timeline below it has the entire grid width, including both timecodes.
         if (_action==null) return;
         var margin=_actionMargin;
-        if (SeekSpace.Visibility==Visibility.Visible && Visibility==Visibility.Visible)
-            margin.Bottom+=SeekSpace.Height;
+        double reserved=_action.Visibility==Visibility.Collapsed ? 0 : _action.Width+margin.Left+margin.Right;
+        if (Surface.Margin.Right!=reserved) Surface.Margin=new Thickness(0,0,reserved,0);
+        if (Visibility==Visibility.Visible)
+            margin.Top=Math.Max(0,(Surface.Height-_action.Height)/2);
         if (_action.Margin!=margin) _action.Margin=margin;
     }
 
     public MediaStrip()
     {
         InitializeComponent();
+        TitleRepeat.Margin=new Thickness(TitleMotion.Gap,0,0,0);
         MouseEnter+=(_,_)=>RefreshOverlay();
         MouseLeave+=(_,_)=>RefreshOverlay();
         SeekBar.GotMouseCapture+=(_,_)=>_seekRevision=_source?.Revision ?? -1;
@@ -71,7 +94,9 @@ public partial class MediaStrip : UserControl
         Visibility = settings.MediaCommands ? Visibility.Visible : Visibility.Collapsed;
         Connect();
         if (_connected) source.SetArtwork(_art);
+        ShowCaption();
         RefreshOverlay();
+        Marquee();
     }
 
     private void Connect()
@@ -96,10 +121,7 @@ public partial class MediaStrip : UserControl
     internal void Compact(bool enabled)
     {
         _compact=enabled;
-        Surface.Height=enabled ? 34 : 42;
-        Artwork.Width=Artwork.Height=enabled ? 32 : 40;
         Artwork.Margin=new Thickness(0,0,enabled ? 5 : 7,0);
-        TitleLine.Orientation=enabled ? Orientation.Horizontal : Orientation.Vertical;
         foreach (Button key in Commands.Children)
         {
             key.Width=(key==Toggle ? 36 : 32) - (enabled ? 6 : 0);
@@ -107,20 +129,30 @@ public partial class MediaStrip : UserControl
         }
         ShowCaption();
         RefreshOverlay();
+        Marquee();
     }
 
     private void ShowCaption()
     {
         bool title=TitleText.Text.Length!=0, artist=ArtistText.Text.Length!=0;
+        bool above=_hasMedia && (title || artist) && _options?.TitleAbove(_compact)==true;
+        bool inline=_compact || above;
+        TitleLine.Orientation=inline ? Orientation.Horizontal : Orientation.Vertical;
         TitleText.Visibility=title ? Visibility.Visible : Visibility.Collapsed;
         ArtistText.Visibility=artist ? Visibility.Visible : Visibility.Collapsed;
-        ArtistSeparator.Visibility=_compact && title && artist ? Visibility.Visible : Visibility.Collapsed;
+        ArtistSeparator.Visibility=inline && title && artist ? Visibility.Visible : Visibility.Collapsed;
         TitleClip.ToolTip=title && artist ? TitleText.Text+" · "+ArtistText.Text :
             title ? TitleText.Text : artist ? ArtistText.Text : null;
+
         bool centered=_compact && !_hasMedia;
-        Grid.SetColumn(Commands,centered ? 0 : 2);
+        Surface.Height=above ? (_compact ? 48 : 52) : (_compact ? 34 : 42);
+        Artwork.Width=Artwork.Height=_compact && !above ? 32 : 40;
+        ControlsRow.Height=new GridLength(above ? (_compact ? 29 : 33) : 0);
+        Grid.SetRow(Commands,above ? 1 : 0);
+        Grid.SetColumn(Commands,centered ? 0 : above ? 1 : 2);
         Grid.SetColumnSpan(Commands,centered ? 3 : 1);
-        Commands.HorizontalAlignment=centered ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        Commands.HorizontalAlignment=centered || above ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        AlignTransport();
     }
 
     private void UpdateArtwork(ImageSource? image)
@@ -145,7 +177,7 @@ public partial class MediaStrip : UserControl
         ArtistText.Text=artist;
         ShowCaption();
         UpdateArtwork(image);
-        if (changed) Marquee();
+        if (changed) Marquee(restart:true);
         RefreshOverlay();
         PlayGlyph.Data = playing == true ? Pause : playing == false ? Play : Both;
         Toggle.ToolTip = playing == true ? Loc.Instance.MediaPause :

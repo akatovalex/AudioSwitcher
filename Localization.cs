@@ -37,8 +37,13 @@ public sealed class Loc : INotifyPropertyChanged
     public string HighlightActivity => _isEn ? "Highlight audio activity" : "Подсветка активности аудиоустройств";
     public string SignalMeters => _isEn ? "Show live signal levels" : "Отображать текущий уровень аудиосигнала";
     public string ReduceLoad => _isEn ? "Reduce system load" : "Режим сниженной нагрузки";
-    public string MiniShowDeviceName => _isEn ? "Show output name in mini player" : "Название устройства в мини-плеере";
-    public string MiniShowPercent => _isEn ? "Show volume percentage in mini player" : "Громкость в процентах в мини-плеере";
+    public string MiniShowDeviceName => _isEn ? "Show output name" : "Название устройства";
+    public string MiniShowPercent => _isEn ? "Show volume percentage" : "Громкость в процентах";
+    public string MiniSignalMeter => _isEn ? "Live output level" : "Индикатор уровня сигнала";
+    public string MiniMeterHint => _isEn ? "Requires live signal levels in Sound and performance." : "Нужен общий показ уровня сигнала в разделе «Звук и производительность».";
+    public string StandardPlayerGroup => _isEn ? "Window and tray" : "Обычное окно и трей";
+    public string TitleAboveControls => _isEn ? "Title above playback controls" : "Название над кнопками";
+    public string ScrollMediaTitle => _isEn ? "Scroll long titles" : "Прокрутка длинных названий";
     public string MediaSeek => _isEn ? "Media seek bar" : "Полоса перемотки мультимедиа";
     public string ScaleHint => _isEn ? "Turn off shared scaling to adjust each view on this display. Click a percentage to reset." : "Отключите единый масштаб, чтобы настроить окно, трей и мини-плеер отдельно. Нажмите на процент для сброса.";
     public string LoadHint => _isEn ? "Update meters less frequently without interpolation." : "Более редкое обновление уровня сигнала без интерполяции.";

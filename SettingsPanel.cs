@@ -33,6 +33,10 @@ public partial class MainWindow
         ReduceLoadCheck.IsChecked=_settings.ReduceLoad;
         MiniShowDeviceNameCheck.IsChecked=_settings.MiniShowDeviceName;
         MiniShowPercentCheck.IsChecked=_settings.MiniShowPercent;
+        MiniSignalMeterCheck.IsChecked=_settings.MiniSignalMeter;
+        MiniTitleAboveCheck.IsChecked=_settings.MiniTitleAbove;
+        StandardTitleAboveCheck.IsChecked=_settings.StandardTitleAbove;
+        ScrollMediaTitleCheck.IsChecked=_settings.ScrollMediaTitle;
         HideSeekUntilHoverCheck.IsChecked=_settings.HideSeekUntilHover;
         MediaSeekCheck.IsChecked=_settings.MediaSeek;
         if (!PageButtons.Children.OfType<RadioButton>().Any(b=>b.IsChecked==true))
@@ -51,6 +55,10 @@ public partial class MainWindow
         _settings.ReduceLoad=ReduceLoadCheck.IsChecked==true;
         _settings.MiniShowDeviceName=MiniShowDeviceNameCheck.IsChecked==true;
         _settings.MiniShowPercent=MiniShowPercentCheck.IsChecked==true;
+        _settings.MiniSignalMeter=MiniSignalMeterCheck.IsChecked==true;
+        _settings.MiniTitleAbove=MiniTitleAboveCheck.IsChecked==true;
+        _settings.StandardTitleAbove=StandardTitleAboveCheck.IsChecked==true;
+        _settings.ScrollMediaTitle=ScrollMediaTitleCheck.IsChecked==true;
         _settings.HideSeekUntilHover=HideSeekUntilHoverCheck.IsChecked==true;
         _settings.MediaSeek=MediaSeekCheck.IsChecked==true;
         if (sender==UnifiedScaleCheck || sender==ScaleByDisplayCheck)

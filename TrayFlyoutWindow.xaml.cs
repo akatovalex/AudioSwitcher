@@ -182,6 +182,7 @@ public partial class TrayFlyoutWindow : Window
         TrayMedia.Compact(mini);
         ContentHeight.InvalidatePath(TrayMedia,TrayMasterCard);
         ContentHeight.InvalidatePath(TrayMicHeading,TrayMicSection);
+        if (IsVisible) ConfigureMeters();
         if (mode != TrayFlyoutMode.Mixer)
             TrayDisabledExpander.IsExpanded = false;
         else
@@ -249,14 +250,16 @@ public partial class TrayFlyoutWindow : Window
         if (_meterTimer==null) return;
         var options=_controller.Settings;
         _meterTimer.Interval=TimeSpan.FromMilliseconds(options.ReduceLoad ? 150 : 75);
-        if (!options.NeedPeaks) _meterTimer.Stop();
+        bool mini=_mode==TrayFlyoutMode.Mini;
+        if (!options.NeedPeaksFor(mini)) _meterTimer.Stop();
         else if (IsLoaded && IsVisible && WindowState!=WindowState.Minimized && !_meterTimer.IsEnabled) _meterTimer.Start();
         foreach(var app in _apps) app.SetMeterMode(options);
         foreach(var app in _hiddenApps) app.SetMeterMode(options);
-        if (!options.SignalMeters)
+        if (!options.SignalMetersFor(mini))
         {
-            MeterMotion.Show(TrayMasterMeterTransform,0,options);
-            MeterMotion.Show(TrayMicMeterTransform,0,options);
+            _masterPeak=_micPeak=0;
+            MeterMotion.Clear(TrayMasterMeterTransform);
+            MeterMotion.Clear(TrayMicMeterTransform);
         }
         if (!options.HighlightActivity)
         {
@@ -268,7 +271,7 @@ public partial class TrayFlyoutWindow : Window
     private void UpdateMeters()
     {
         var audio = _controller.AudioManagerInstance;
-        if (!IsVisible || audio == null)
+        if (!IsVisible || audio == null || !_controller.Settings.NeedPeaksFor(_mode==TrayFlyoutMode.Mini))
             return;
 
         // 1. Живой уровень микрофона
@@ -290,7 +293,8 @@ public partial class TrayFlyoutWindow : Window
             ? 0f
             : audio.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
-        MeterMotion.Show(TrayMasterMeterTransform, _masterPeak, _controller.Settings);
+        if (_controller.Settings.SignalMetersFor(_mode==TrayFlyoutMode.Mini))
+            MeterMotion.Show(TrayMasterMeterTransform, _masterPeak, _controller.Settings);
         TrayMasterCard.BorderBrush = _controller.Settings.HighlightActivity && _masterPeak > 0.015
             ? ThemeManager.GetBrush("AccentSoftBorderBrush")
             : ThemeManager.GetBrush("CardBorderBrush");
@@ -492,7 +496,12 @@ public partial class TrayFlyoutWindow : Window
 
     private void UpdateMasterLoudnessVisual(bool hasDevice, bool enabled)
     {
-        TrayMasterLoudnessBtn.Visibility = hasDevice ? Visibility.Visible : Visibility.Collapsed;
+        var visibility=hasDevice ? Visibility.Visible : Visibility.Collapsed;
+        if (TrayMasterLoudnessBtn.Visibility!=visibility)
+        {
+            TrayMasterLoudnessBtn.Visibility=visibility;
+            TrayMedia.AlignTransport();
+        }
         TrayMasterLoudnessBtn.ToolTip = enabled
             ? Loc.Instance.LoudnessOnTooltip
             : Loc.Instance.LoudnessOffTooltip;

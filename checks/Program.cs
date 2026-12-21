@@ -212,6 +212,64 @@ Check(Find(strip,"SeekBar").Attribute("Foreground")?.Value=="{DynamicResource Se
 Check(Find(strip,"Artwork").Parent==Find(strip,"Commands").Parent && Find(strip,"Commands").Parent==Find(strip,"TitleClip").Parent &&
     Find(strip,"ArtistText").Parent==Find(strip,"TitleText").Parent,"Single transport line with shared caption");
 Check(Find(main,"MiniGlyph").Attribute("Stroke")!.Value.Contains("Foreground"),"Mini glyph follows button foreground");
+Check(Find(main,"MiniBack").Descendants().Single(e=>e.Name.LocalName=="Path").Attribute("Stroke")!.Value.Contains("Foreground"),"Mini exit follows button foreground");
+var titleTrack=Find(strip,"TitleTrack");
+Check(titleTrack.Parent==Find(strip,"TitleClip") && titleTrack.Parent!.Name.LocalName=="CaptionViewport" &&
+    titleTrack.Parent.Attribute("ClipToBounds")?.Value=="True" && titleTrack.Attribute("Orientation")?.Value=="Horizontal" &&
+    Find(strip,"TitleLine").Parent==titleTrack && Find(strip,"TitleRepeat").Parent==titleTrack &&
+    titleTrack.Descendants().Contains(Find(strip,"TitleOffset")), "Both title copies move together inside a stationary viewport");
+Check(Find(strip,"Artwork").Attribute("ToolTip")!.Value.Contains("TitleClip"),"Title on cover");
+Check(Find(main,"MiniOptions").Elements().Count(e=>e.Name.LocalName=="CheckBox")==4 &&
+    Find(main,"MiniOptions").Descendants().Contains(Find(main,"MiniSignalMeterCheck")) &&
+    Find(main,"StandardOptions").Descendants().Contains(Find(main,"StandardTitleAboveCheck")) &&
+    Find(main,"TransportOptions").Descendants().Contains(Find(main,"ScrollMediaTitleCheck")),"Grouped playback options");
+Check(Find(main,"MediaButtons").Parent!.Name.LocalName=="Grid" && Find(tray,"TrayMedia").Parent!.Name.LocalName=="Grid" &&
+    Find(strip,"SeekSpace").Parent==Find(strip,"Surface").Parent && Find(strip,"SeekSpace").Attribute("Margin")==null,
+    "Loudness does not reserve space beside the timeline");
+var fresh=JsonSerializer.Deserialize<AppSettings>("""{"MediaCommands":true,"MiniShowDeviceName":true}""")!;
+Check(fresh.ScrollMediaTitle && fresh.MiniSignalMeter && fresh.TitleAbove(true) && !fresh.TitleAbove(false),"New media defaults on upgrade");
+foreach(bool globalMeter in new[]{false,true})
+foreach(bool miniMeter in new[]{false,true})
+foreach(bool highlight in new[]{false,true})
+{
+    var levels=new AppSettings{SignalMeters=globalMeter,MiniSignalMeter=miniMeter,HighlightActivity=highlight};
+    Check(levels.SignalMetersFor(true)==(globalMeter && miniMeter) && levels.SignalMetersFor(false)==globalMeter,"Separate mini meter permission");
+    Check(levels.NeedPeaksFor(true)==(highlight || globalMeter && miniMeter) && levels.NeedPeaksFor(false)==(globalMeter || highlight),"Stop unneeded sample polling");
+}
+foreach(bool miniCaption in new[]{false,true})
+foreach(bool normalCaption in new[]{false,true})
+{
+    var model=new AppSettings{MiniTitleAbove=miniCaption,StandardTitleAbove=normalCaption,
+        ScrollMediaTitle=false,MiniSignalMeter=false,LaunchOnLogin=miniCaption};
+    var back=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(model))!;
+    Check(back.TitleAbove(true)==miniCaption && back.TitleAbove(false)==normalCaption && !back.ScrollMediaTitle &&
+        !back.MiniSignalMeter && back.LaunchOnLogin==miniCaption,"Independent caption, startup and meter preferences persist");
+}
+Check(TitleMotion.Distance(false,400,100)==0 && TitleMotion.Distance(true,100,100)==0 &&
+    TitleMotion.Distance(true,40,80)==0 && TitleMotion.Distance(true,220,0)==0,"No scrolling for disabled, hidden or short captions");
+Check(TitleMotion.Speed==16 && TitleMotion.PauseSeconds==5,"Keep the slow one-way loop and pause");
+Check(titleTrack.Attribute("SnapsToDevicePixels")?.Value=="False" && titleTrack.Attribute("UseLayoutRounding")?.Value=="False",
+    "Fractional caption offsets");
+var playbackSource=File.ReadAllText("Playback.cs");
+Check(!playbackSource.Contains("SetDesiredFrameRate(") && playbackSource.Contains("TextHintingMode.Animated"),
+    "Compositor-paced caption with animated text hinting");
+foreach (var width in new[]{64d,120.5,220d,320d})
+{
+    Check(TitleMotion.Distance(true,960,width)==988 && TitleMotion.Distance(true,width,width)==0,
+        "Caption motion depends on the window width, not its duplicate");
+    Check(TitleMotion.Distance(true,960,width)==TitleMotion.Distance(true,960,width+1),
+        "Resizing an overflowing caption preserves its travel distance");
+}
+foreach(double textWidth in new[]{101d,144.5,330d,760d,2048d})
+{
+    double distance=TitleMotion.Distance(true,textWidth,100);
+    Check(distance>textWidth && textWidth+TitleMotion.Gap-distance==0,"Loop finishes at the same caption origin");
+    Check(Math.Abs(distance/TitleMotion.TravelSeconds(distance)-16)<1e-8,"Loop speed independent of title length");
+}
+var startupSource=File.ReadAllText("SettingsStore.cs");
+var startup= startupSource[startupSource.IndexOf("internal static void Initialize(AppSettings",StringComparison.Ordinal)..startupSource.IndexOf("internal static bool BlockedByWindows",StringComparison.Ordinal)];
+Check(startup.Contains("LaunchOnLogin.HasValue") && startup.Contains("IsEnabled()") && !startup.Contains("SetEnabled(") &&
+    !startup.Contains("SetValue(") && !startup.Contains("DeleteValue("),"Startup migration never edits the registration");
 var retired=JsonSerializer.Deserialize<AppSettings>("""{"MiniVolume":true,"MediaSeek":false}""")!;
 Check(!retired.MediaSeek && !retired.MiniShowDeviceName && !retired.MiniShowPercent && !JsonSerializer.Serialize(retired).Contains("MiniVolume"),"Upgrade from 1.2.9");
 foreach (bool name in new[]{false,true})

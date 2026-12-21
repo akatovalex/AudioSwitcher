@@ -604,7 +604,8 @@ public partial class MainWindow : Window
         if (shouldRunMixerTimers)
         {
             if (!_mixerTimer.IsEnabled) _mixerTimer.Start();
-            if (_settings.NeedPeaks && !_meterTimer.IsEnabled) _meterTimer.Start();
+            if (!_settings.NeedPeaksFor(_miniActive)) _meterTimer.Stop();
+            else if (!_meterTimer.IsEnabled) _meterTimer.Start();
         }
         else
         {
@@ -618,14 +619,15 @@ public partial class MainWindow : Window
         if (_meterTimer==null) return;
         var options=_settings;
         _meterTimer.Interval=TimeSpan.FromMilliseconds(options.ReduceLoad ? 150 : 75);
-        if (!options.NeedPeaks) _meterTimer.Stop();
+        if (!options.NeedPeaksFor(_miniActive)) _meterTimer.Stop();
         else if (IsLoaded && IsVisible && WindowState!=WindowState.Minimized && !_meterTimer.IsEnabled) _meterTimer.Start();
         foreach(var app in _appSessions) app.SetMeterMode(options);
         foreach(var app in _hiddenAppSessions) app.SetMeterMode(options);
-        if (!options.SignalMeters)
+        if (!options.SignalMetersFor(_miniActive))
         {
-            MeterMotion.Show(MasterMeterTransform,0,options);
-            MeterMotion.Show(MainMicMeterTransform,0,options);
+            _masterPeak=_micPeak=0;
+            MeterMotion.Clear(MasterMeterTransform);
+            MeterMotion.Clear(MainMicMeterTransform);
         }
         if (!options.HighlightActivity)
         {
@@ -636,7 +638,7 @@ public partial class MainWindow : Window
 
     private void UpdateMeters()
     {
-        if (!IsVisible || WindowState == WindowState.Minimized || _audioManager == null)
+        if (!IsVisible || WindowState == WindowState.Minimized || _audioManager == null || !_settings.NeedPeaksFor(_miniActive))
             return;
 
         // 1. Живой уровень основного выхода
@@ -644,7 +646,7 @@ public partial class MainWindow : Window
             ? 0f
             : _audioManager.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
-        MeterMotion.Show(MasterMeterTransform, _masterPeak, _settings);
+        if (_settings.SignalMetersFor(_miniActive)) MeterMotion.Show(MasterMeterTransform, _masterPeak, _settings);
         MasterCard.BorderBrush = _settings.HighlightActivity && _masterPeak > 0.015
             ? ThemeManager.GetBrush("AccentSoftBorderBrush")
             : ThemeManager.GetBrush("CardBorderBrush");
@@ -705,7 +707,7 @@ public partial class MainWindow : Window
 
     private double ContentMinimumHeight(double scale)
     {
-        double minimum=204+(_settings.MediaSeek && _settings.MediaCommands ? 18 : 0);
+        double minimum=204+(_settings.MediaCommands ? (_settings.MediaSeek ? 18 : 0)+(_settings.StandardTitleAbove ? 10 : 0) : 0);
         if (_miniActive)
         {
             MasterCard.Measure(new Size(MiniInnerWidth-8,double.PositiveInfinity));
@@ -1387,6 +1389,8 @@ public partial class MainWindow : Window
             MasterPercentText,MasterInlinePercent);
         ContentHeight.InvalidatePath(MasterHeader,MasterCard);
         MediaButtons.Configure(Media, _settings);
+        MiniSignalMeterCheck.IsEnabled=_settings.SignalMeters;
+        MiniTitleAboveCheck.IsEnabled=StandardTitleAboveCheck.IsEnabled=ScrollMediaTitleCheck.IsEnabled=_settings.MediaCommands;
         ArtworkCheck.IsEnabled = _settings.MediaCommands;
         MediaSeekCheck.IsEnabled=_settings.MediaCommands;
         HideSeekUntilHoverCheck.IsEnabled=_settings.MediaCommands && _settings.MediaSeek;

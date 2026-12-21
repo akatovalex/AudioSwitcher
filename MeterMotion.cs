@@ -5,6 +5,12 @@ namespace AudioSwitch;
 
 internal static class MeterMotion
 {
+    public static void Clear(ScaleTransform meter)
+    {
+        if (meter.HasAnimatedProperties) meter.BeginAnimation(ScaleTransform.ScaleXProperty,null);
+        meter.ScaleX=0;
+    }
+
     // Interpolate between endpoint samples on the compositor, without making
     // a Core Audio call on every frame. Never stack animation clocks.
     public static void Show(ScaleTransform meter, double level, AppSettings settings)
