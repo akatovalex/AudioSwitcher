@@ -1,6 +1,6 @@
 namespace AudioSwitch;
 
-internal readonly record struct VolumeTarget(string? EndpointId, uint ProcessId, bool SystemSounds, string? MediaSource=null);
+internal readonly record struct VolumeTarget(string? EndpointId, uint ProcessId, bool SystemSounds);
 
 // Keep only the newest pending value for each independent endpoint or application.
 internal sealed class VolumeQueue(Func<VolumeQueue.IWriter> create) : IDisposable

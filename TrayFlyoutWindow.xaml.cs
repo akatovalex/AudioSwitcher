@@ -14,7 +14,8 @@ public enum TrayFlyoutMode
 {
     Mixer,
     Audio,
-    Microphones
+    Microphones,
+    Mini
 }
 
 public partial class TrayFlyoutWindow : Window
@@ -59,6 +60,8 @@ public partial class TrayFlyoutWindow : Window
     {
         _controller = controller;
         InitializeComponent();
+        TrayMedia.AlignAction(TrayMasterLoudnessBtn,TrayMasterCard);
+        TrayMedia.SizeChanged+=ListSizeChanged;
         SetMedia();
         TrayAppsList.ItemsSource = _apps;
         TrayHiddenAppsList.ItemsSource = _hiddenApps;
@@ -88,11 +91,15 @@ public partial class TrayFlyoutWindow : Window
     {
         var s=_controller.Settings;
         TrayMedia.Configure(_controller.Media,s);
-        TrayMini.Visibility=s.ShowMiniButton ? Visibility.Visible : Visibility.Collapsed;
-        TrayMini.ToolTip=s.MiniPlayer ? Loc.Instance.MiniClose : Loc.Instance.MiniOpen;
-        TrayMini.Background=s.MiniPlayer ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
+        SetOutputLabels(_mode==TrayFlyoutMode.Mini);
     }
-    private void TrayMini_Click(object sender,RoutedEventArgs e) => _controller.ToggleTrayMini();
+    private void SetOutputLabels(bool mini)
+    {
+        MediaVolume.ApplyLabels(mini,_controller.Settings,TrayMasterHeader,TrayMasterDeviceName,
+            TrayMasterPercentText,TrayMasterInlinePercent);
+        ContentHeight.InvalidatePath(TrayMasterHeader,TrayMasterCard);
+    }
+
     internal void OpenPreferences() => Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=> {
         if (IsVisible) _controller.OpenSettings(TrayFooter);
     });
@@ -108,12 +115,13 @@ public partial class TrayFlyoutWindow : Window
     {
         if (!IsVisible || sender is not RadioButton { Tag: string key }
             || !Enum.TryParse<TrayFlyoutMode>(key, out var mode) || mode == _mode) return;
-        OpenFlyout(mode, _uiScale, _lastAnchorRect);
+        OpenFlyout(mode, _lastAnchorRect);
     }
 
-    public void OpenFlyout(TrayFlyoutMode mode, double scale, TrayIconHost.RECT? iconRect)
+    public void OpenFlyout(TrayFlyoutMode mode, TrayIconHost.RECT? iconRect)
     {
         _mode = mode;
+        double scale=_controller.FlyoutScale(mode);
         SetMedia();
         if (_controller.Settings.LastTrayTab!=mode.ToString())
         {
@@ -125,6 +133,7 @@ public partial class TrayFlyoutWindow : Window
         var tab = mode switch
         {
             TrayFlyoutMode.Mixer => NavMixer,
+            TrayFlyoutMode.Mini => TrayMini,
             TrayFlyoutMode.Microphones => NavMicrophones,
             _ => NavAudio
         };
@@ -156,15 +165,23 @@ public partial class TrayFlyoutWindow : Window
 
     internal void ApplyTabLayout(TrayFlyoutMode mode)
     {
+        _mode=mode;
+        bool mini = mode == TrayFlyoutMode.Mini;
         bool mixer = mode == TrayFlyoutMode.Mixer;
         bool inputs = mode == TrayFlyoutMode.Microphones;
         TrayAppsPanel.Visibility = TrayAppsHeading.Visibility = TrayMicHeading.Visibility =
             mixer ? Visibility.Visible : Visibility.Collapsed;
-        DeviceScroll.Visibility = mixer ? Visibility.Collapsed : Visibility.Visible;
+        DeviceScroll.Visibility = mixer || mini ? Visibility.Collapsed : Visibility.Visible;
         TrayMasterCard.Visibility = inputs ? Visibility.Collapsed : Visibility.Visible;
         Grid.SetRow(TrayMicSection, inputs ? 3 : 0);
         TrayMicSection.Margin = new Thickness(0, 0, 0, mixer ? 6 : 0);
         TrayMicSection.Visibility = inputs || mixer ? Visibility.Visible : Visibility.Collapsed;
+        // Set visibility first so the first measurement after Mini cannot
+        // reuse a collapsed header or the compact media height.
+        SetOutputLabels(mini);
+        TrayMedia.Compact(mini);
+        ContentHeight.InvalidatePath(TrayMedia,TrayMasterCard);
+        ContentHeight.InvalidatePath(TrayMicHeading,TrayMicSection);
         if (mode != TrayFlyoutMode.Mixer)
             TrayDisabledExpander.IsExpanded = false;
         else
@@ -219,7 +236,7 @@ public partial class TrayFlyoutWindow : Window
         if (audio == null) return;
 
         RefreshMixer(audio);
-        if (_mode != TrayFlyoutMode.Mixer)
+        if (_mode is TrayFlyoutMode.Audio or TrayFlyoutMode.Microphones)
             RefreshAudioDevices(audio);
 
         if (!IsVisible && reposition) PositionNearTray(_lastAnchorRect);
@@ -326,7 +343,7 @@ public partial class TrayFlyoutWindow : Window
         _isUpdatingUi = true;
         try
         {
-            if (_mode != TrayFlyoutMode.Audio)
+            if (_mode is TrayFlyoutMode.Mixer or TrayFlyoutMode.Microphones)
             {
                 // 1. Активный микрофон
                 var mic = audio.GetDefaultCaptureVolume();
@@ -515,7 +532,7 @@ public partial class TrayFlyoutWindow : Window
         return ContentHeight.Measure((Border)Content, TrayBody, mixer ? TrayAppStack : TrayDeviceStack,
             mixer ? TrayAppsHeading : null, TrayMasterCard, TrayMicSection,
             width, _uiScale, 0, limit, footer: TrayFooter,
-            deviceHeight: mixer ? null : ContentHeight.Devices(TrayActiveDevicesList, TrayOtherDisabledList,
+            deviceHeight: mixer ? null : DeviceScroll.Visibility!=Visibility.Visible ? 0 : ContentHeight.Devices(TrayActiveDevicesList, TrayOtherDisabledList,
                 TrayDisabledExpander, TrayNoActiveDevicesText));
     }
 

@@ -59,12 +59,13 @@ public partial class MainWindow
         if (_quickMenu?.IsOpen == true) { CloseQuickMenu(); return; }
         _trayFlyout?.HideFlyout();
         _trayDisplay=DisplayInfo.Cursor();
+        double menuScale=FlyoutScale(TrayFlyoutMode.Mixer);
         var menu = new ContextMenu
         {
             Style = (Style)Application.Current.FindResource("DarkContextMenuStyle"),
             Placement = PlacementMode.MousePoint,
-            MaxHeight = Math.Min(400, SystemParameters.WorkArea.Height * .75 / TrayScale),
-            LayoutTransform = new ScaleTransform(TrayScale, TrayScale)
+            MaxHeight = Math.Min(400, SystemParameters.WorkArea.Height * .75 / menuScale),
+            LayoutTransform = new ScaleTransform(menuScale, menuScale)
         };
         _quickMenu = menu;
         var style = (Style)Application.Current.FindResource("DarkMenuItemStyle");
@@ -83,7 +84,7 @@ public partial class MainWindow
         Entry(Loc.Instance.ShowMain,"ShowMain",OnTrayMiddleClick);
         Entry(Loc.Instance.SettingsTooltip,"DeviceSettings",()=> {
             if (_trayFlyout==null || _trayIconHost==null) return;
-            _trayFlyout.OpenFlyout(Enum.Parse<TrayFlyoutMode>(_settings.TrayStart()),TrayScale,
+            _trayFlyout.OpenFlyout(Enum.Parse<TrayFlyoutMode>(_settings.TrayStart()),
                 _trayIconHost.TryGetIconScreenRect(out var rect) ? rect : null);
             _trayFlyout.OpenPreferences();
         });

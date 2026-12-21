@@ -1,10 +1,24 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace AudioSwitch;
 
 internal static class ContentHeight
 {
+    // WPF can defer propagation of a child height change until the next
+    // dispatcher pass. Refresh the path to the measured card synchronously
+    // on transitions without invalidating device/item templates or the window.
+    internal static void InvalidatePath(FrameworkElement child,FrameworkElement card)
+    {
+        for (DependencyObject? node=child;node!=null;node=VisualTreeHelper.GetParent(node))
+        {
+            if (node is UIElement element) element.InvalidateMeasure();
+            if (node==card) break;
+        }
+        card.InvalidateMeasure();
+    }
+
     // Device geometry must be available in the same turn as ItemsSource changes.
     // DesiredSize of the previous tab can remain cached until the next layout pass.
     internal static double Devices(ItemsControl active, ItemsControl offline, Expander section, FrameworkElement empty)

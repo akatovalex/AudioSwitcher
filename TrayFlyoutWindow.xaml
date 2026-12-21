@@ -635,7 +635,7 @@
                         Padding="10,8"
                         Margin="0">
                     <StackPanel>
-                        <Grid Margin="0,0,0,4">
+                        <Grid x:Name="TrayMasterHeader" Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
@@ -665,6 +665,7 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <Button Style="{StaticResource MuteBtnStyle}"
                                     Click="MasterMute_Click"
@@ -706,6 +707,10 @@
                                         Style="{StaticResource MinimalSliderStyle}"
                                         ValueChanged="MasterSlider_ValueChanged"/>
                             </Grid>
+                            <TextBlock x:Name="TrayMasterInlinePercent" Grid.Column="2" Visibility="Collapsed"
+                                       Text="{Binding ElementName=TrayMasterPercentText, Path=Text}"
+                                       VerticalAlignment="Center" Margin="5,0,0,0" FontSize="11"
+                                       Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextMutedBrush}"/>
                         </Grid>
                         <DockPanel Margin="0,3,0,0">
                             <Button x:Name="TrayMasterLoudnessBtn"
@@ -804,10 +809,11 @@
                                     </Viewbox>
                                     <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TabMicrophones}"/></StackPanel>
                         </RadioButton>
-                            <Button x:Name="TrayMini" Style="{StaticResource TopIconBtnStyle}" Width="23"
-                                    Click="TrayMini_Click" AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
-                                <Path  Data="M1,1H15V12H1Z M8,6H13V10H8Z" Stroke="{DynamicResource TextPrimaryBrush}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
-                            </Button>
+                        <RadioButton x:Name="TrayMini" Opacity="0.82" GroupName="FlyoutTabs" Tag="Mini" Style="{StaticResource TabPillStyle}"
+                                     Checked="TrayTab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=MiniOpen}"
+                                     AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                            <Path Data="M1,1H15V12H1Z M8,6H13V10H8Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
+                        </RadioButton>
                     </StackPanel>
                 </Border>
                 </Viewbox>

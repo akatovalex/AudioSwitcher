@@ -41,7 +41,7 @@ public partial class MainWindow : Window
     private Action? _devicesChangedHandler;
     private bool _invalidateDevices;
     private bool _powerEventsSubscribed;
-    internal bool VolumeBusy => (Mouse.Captured is VolumeSlider slider && slider != ScaleSlider) || _audioManager?.IsWritingVolume == true;
+    internal bool VolumeBusy => (Mouse.Captured is VolumeSlider slider && slider != ScaleSlider && slider != MiniScaleSlider && slider != TrayScaleSlider) || _audioManager?.IsWritingVolume == true;
     private EDataFlow _currentDeviceFlow = EDataFlow.eRender;
 
     private bool _isUpdatingUi;
@@ -92,6 +92,10 @@ public partial class MainWindow : Window
         Icon = AppIcons.Image(SelectedIcon, TrayIconHost.ResolveTaskbarOutlineColor());
         Topmost = _settings.AlwaysOnTop;
 
+        MediaButtons.AlignAction(MasterLoudnessButton,MasterCard);
+        MediaButtons.SizeChanged+=MediaHeightChanged;
+        AudioBody.AppRows=AppStack;
+        AudioBody.AppHeading=AppsHeading;
         AppsList.ItemsSource = _appSessions;
         MainHiddenAppsList.ItemsSource = _hiddenAppSessions;
         ApplyTabSelection(_settings.LastTab);
@@ -148,7 +152,6 @@ public partial class MainWindow : Window
         _runtimeInitialized = true;
 
         _audioManager = new AudioManager();
-        Media.Audio=_audioManager;
         _devicesChangedHandler = () => Dispatcher.BeginInvoke(() =>
         {
             if (_isExplicitExit) return;
@@ -263,7 +266,6 @@ public partial class MainWindow : Window
         if (Mouse.Captured is VolumeSlider slider) slider.ReleaseMouseCapture();
 
         CloseQuickMenu();
-        Media.Audio=null;
         Media.Dispose();
         _windowIconCache.Clear();
         _mixerTimer.Stop();
@@ -336,7 +338,7 @@ public partial class MainWindow : Window
         _idleTrimTimer.Stop();
         TrayIconHost.RECT? rect = _trayIconHost.TryGetIconScreenRect(out var r) ? r : null;
         _trayDisplay=rect is { } r2 ? DisplayInfo.At(r2.Left,r2.Top) : DisplayInfo.Cursor();
-        _trayFlyout.OpenFlyout(mode, TrayScale, rect);
+        _trayFlyout.OpenFlyout(mode, rect);
     }
 
     private void OnTrayWheelSteps(int steps)
@@ -522,10 +524,10 @@ public partial class MainWindow : Window
         }
         ApplyUiScale(_uiScale, clampToMonitor: true);
         RestoreModePosition();
-        if (!_miniActive && _settings.NormalMaximized)
+        if (_miniActive ? _settings.MiniMaximized : _settings.NormalMaximized)
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
             {
-                if (!_miniActive && IsVisible && WindowState == WindowState.Normal)
+                if ((_miniActive ? _settings.MiniMaximized : _settings.NormalMaximized) && IsVisible && WindowState == WindowState.Normal)
                     WindowState = WindowState.Maximized;
             });
         RefreshCurrentView();
@@ -701,6 +703,27 @@ public partial class MainWindow : Window
     private static Rect SafeClipRect(Rect rect) =>
         rect.IsEmpty ? new Rect(0, 0, 0, 0) : rect;
 
+    private double ContentMinimumHeight(double scale)
+    {
+        double minimum=204+(_settings.MediaSeek && _settings.MediaCommands ? 18 : 0);
+        if (_miniActive)
+        {
+            MasterCard.Measure(new Size(MiniInnerWidth-8,double.PositiveInfinity));
+            minimum=30 + 4 + Math.Ceiling(MasterCard.DesiredSize.Height);
+        }
+        return Math.Ceiling(minimum * scale + OuterBorderMargin + 2);
+    }
+
+    private void UpdateMinimumHeight(double scale)
+    {
+        double minimum=ContentMinimumHeight(scale);
+        if (Math.Abs(MinHeight-minimum)<.01) return;
+        bool previous=_applyingScale;
+        _applyingScale=true;
+        try { MinHeight=minimum; }
+        finally { _applyingScale=previous; }
+    }
+
     private void ApplyUiScale(double scale, bool clampToMonitor)
     {
         _tabBottom = null;
@@ -713,13 +736,7 @@ public partial class MainWindow : Window
 
 
         double targetWidth = PreferredWidth;
-        double minimum=204+(_settings.MediaSeek && _settings.MediaCommands ? 14 : 0);
-        if (_miniActive)
-        {
-            MasterCard.Measure(new Size(MiniInnerWidth-8,double.PositiveInfinity));
-            minimum=30 + 4 + Math.Ceiling(MasterCard.DesiredSize.Height);
-        }
-        double targetMinHeight = Math.Ceiling(minimum * scale + OuterBorderMargin + 2);
+        double targetMinHeight=ContentMinimumHeight(scale);
 
         if (clampToMonitor && IsLoaded)
         {
@@ -851,7 +868,7 @@ public partial class MainWindow : Window
         QuickMenuCheck.IsChecked = _settings.TrayQuickMenu;
         MediaCheck.IsChecked = _settings.MediaCommands;
         ArtworkCheck.IsChecked = _settings.MediaArtwork;
-        MiniPlayerCheck.IsChecked = _settings.ShowMiniButton;
+
         SyncFeatures();
         ApplyNewSettings();
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
@@ -1002,6 +1019,14 @@ public partial class MainWindow : Window
 
     private bool _fitQueued;
 
+    private void MediaHeightChanged(object sender,SizeChangedEventArgs e)
+    {
+        if (!e.HeightChanged || !IsLoaded || !IsVisible || _isExplicitExit || _nativeMove) return;
+        // A newly seekable session can add a row after the first WPF measure.
+        if (_miniActive) UpdateMinimumHeight(_uiScale);
+        QueueFit();
+    }
+
     private void ListSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (e.HeightChanged) QueueFit();
@@ -1045,7 +1070,13 @@ public partial class MainWindow : Window
         }
         var placement = LayoutOrder.Place(Top, _settings.ReverseOrder ? _tabBottom : null,
             target, MinHeight, work.Top, work.Bottom);
-        ApplyWindowPlacement(placement.Top, placement.Height);
+        double y=placement.Top;
+        if (_miniActive && !_restoreQueued && ModePoint is { } mini && mini.Id==DisplayInfo.For(this).Id)
+        {
+            if (mini.EdgeY==1) y=work.Bottom-placement.Height;
+            if (mini.EdgeY==-1) y=work.Top;
+        }
+        ApplyWindowPlacement(y, placement.Height);
     }
 
     private void ApplyWindowPlacement(double top, double height)
@@ -1252,7 +1283,6 @@ public partial class MainWindow : Window
         if ((DateTime.UtcNow - _settingsPopupClosedAt).TotalMilliseconds < 200)
             return;
 
-        _editing=target==TopBarBorder ? Mode : SurfaceMode.Tray;
         _editDisplay=target==TopBarBorder ? DisplayInfo.For(this).Key : (_trayDisplay ?? DisplayInfo.Cursor()).Key;
         SettingsPopup.PlacementTarget = target;
         _isUpdatingUi = true;
@@ -1298,7 +1328,7 @@ public partial class MainWindow : Window
         Grid.SetRow(AudioBody, 1 - order.Bar);
         RootContentGrid.RowDefinitions[order.Bar].Height = new GridLength(_miniActive ? 30 : 48);
         RootContentGrid.RowDefinitions[1 - order.Bar].Height = new GridLength(1, GridUnitType.Star);
-        TopBarBorder.CornerRadius = reverse ? new(0, 0, 14, 14) : new(14, 14, 0, 0);
+
         TopBarBorder.BorderThickness = reverse ? new(0, 1, 0, 0) : new(0, 0, 0, 1);
         Grid.SetRow(MasterCard, order.Speaker);
         Grid.SetRow(MainMicSection, order.Microphone);
@@ -1353,16 +1383,20 @@ public partial class MainWindow : Window
     internal void ApplyNewSettings()
     {
         PinButton.Background = _settings.AlwaysOnTop ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
+        MediaVolume.ApplyLabels(_settings.MiniPlayer,_settings,MasterHeader,MasterDeviceName,
+            MasterPercentText,MasterInlinePercent);
+        ContentHeight.InvalidatePath(MasterHeader,MasterCard);
         MediaButtons.Configure(Media, _settings);
         ArtworkCheck.IsEnabled = _settings.MediaCommands;
-        MediaSeekCheck.IsEnabled=MiniVolumeCheck.IsEnabled=_settings.MediaCommands;
+        MediaSeekCheck.IsEnabled=_settings.MediaCommands;
+        HideSeekUntilHoverCheck.IsEnabled=_settings.MediaCommands && _settings.MediaSeek;
         _trayFlyout?.ApplyMediaSettings();
-        MiniToggle.Visibility = _settings.ShowMiniButton ? Visibility.Visible : Visibility.Collapsed;
+
         bool changingMode=_settings.MiniPlayer!=_miniActive;
         SetMiniMode(_settings.MiniPlayer);
         if (!changingMode && IsLoaded && (_miniActive || IsVisible)) ApplyUiScale(_uiScale,false);
         ConfigureMeters();
-        MiniToggle.Background = _miniActive ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
+
     }
 
     private void NewSettings_Changed(object sender, RoutedEventArgs e)
@@ -1371,8 +1405,7 @@ public partial class MainWindow : Window
         _settings.TrayQuickMenu = QuickMenuCheck.IsChecked == true;
         _settings.MediaCommands = MediaCheck.IsChecked == true;
         _settings.MediaArtwork = ArtworkCheck.IsChecked == true;
-        _settings.ShowMiniButton = MiniPlayerCheck.IsChecked == true;
-        if (sender == MiniPlayerCheck && !_settings.ShowMiniButton) _settings.MiniPlayer = false;
+
         ApplyNewSettings();
         SettingsStore.Save(_settings);
         QueueFit();
@@ -1404,6 +1437,7 @@ public partial class MainWindow : Window
             enabled ? nameof(Loc.MiniClose) : nameof(Loc.MiniOpen)) { Source = Loc.Instance });
         if (_miniActive == enabled) return;
         if (IsLoaded) SaveWindowPosition();
+        if (!enabled && WindowState==WindowState.Maximized) WindowState=WindowState.Normal;
         if (enabled)
         {
             _priorMaximized = WindowState == WindowState.Maximized || (!IsLoaded && _settings.NormalMaximized);
@@ -1415,7 +1449,7 @@ public partial class MainWindow : Window
             if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
         }
         _manualHeightOverride = !enabled && _priorManual;
-        _externalPlacement = !enabled && _priorExternal;
+        _externalPlacement = enabled ? _settings.MiniDisplay?.HasTile==true : _priorExternal;
         _tabBottom = null;
         _miniActive = enabled;
         MediaButtons.Compact(enabled);
@@ -1454,7 +1488,7 @@ public partial class MainWindow : Window
             }
             finally { _applyingScale = false; }
         }
-        if (!enabled && _priorMaximized)
+        if (IsLoaded && IsVisible && (enabled ? _settings.MiniMaximized : _priorMaximized))
         {
             KeepOnMonitor(true);
             WindowState = WindowState.Maximized;
@@ -2083,12 +2117,13 @@ public partial class MainWindow : Window
 
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (!IsLoaded || _applyingScale || _fittingWindow || WindowState != WindowState.Normal) return;
+        if (!IsLoaded || _placingTile || _applyingScale || _fittingWindow || _restoreQueued || WindowState != WindowState.Normal) return;
         // A wider shell-managed window or a full-height tile must not be resized
         // back to the natural content height when changing tabs.
         var work = GetCurrentMonitorWorkAreaDip();
         if (e.WidthChanged || e.HeightChanged)
-            _externalPlacement = LayoutOrder.IsExternalSize(e.NewSize.Width, e.NewSize.Height, PreferredWidth, work.Height);
+            _externalPlacement = LayoutOrder.IsExternalSize(e.NewSize.Width, e.NewSize.Height, PreferredWidth, work.Height) ||
+                (_miniActive && ShellArranged(new WindowInteropHelper(this).Handle));
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)

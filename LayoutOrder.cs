@@ -52,11 +52,11 @@ internal readonly record struct LayoutOrder(int Bar, int Speaker, int Microphone
     internal static (int X, int Y) ScreenPoint(long packed) =>
         (unchecked((short)packed), unchecked((short)(packed >> 16)));
 
-    internal static double MicSpace(double free, double full) =>
-        free < 44 + 30 ? 0 : Math.Min(full, free-44);
-
-    internal static bool FitsSecondary(double free, double extra) =>
-        extra <= 0 || free >= extra + 44;
+    internal static double MicSpace(double free, double full, double apps)
+    {
+        double spare=free-Math.Ceiling(apps);
+        return spare<30 ? 0 : Math.Min(full,spare);
+    }
 
     internal static double? ValidMiniHeight(double? height) =>
         height is double h && double.IsFinite(h) && h >= 96 && h <= 2000 ? h : null;

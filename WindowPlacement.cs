@@ -11,17 +11,53 @@ public partial class MainWindow
     private (int? X,int? Y) SavedPosition => _miniActive
         ? (_settings.MiniX, _settings.MiniY) : (_settings.WindowX, _settings.WindowY);
 
+    [DllImport("user32.dll", ExactSpelling=true)]
+    private static extern bool IsWindowArranged(IntPtr hwnd);
+    private static bool ShellArranged(IntPtr hwnd)
+    {
+        try { return IsWindowArranged(hwnd); }
+        catch (EntryPointNotFoundException) { return false; }
+    }
+    private bool _placingTile;
+    private int _placementVersion;
+
     private void SaveWindowPosition()
     {
-        if (_restoreQueued || !IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
-        if (!_miniActive) _settings.NormalMaximized = WindowState == WindowState.Maximized;
-        if (WindowState != WindowState.Normal) return;
+        if (_placingTile || _restoreQueued || !IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
+        if (_miniActive) _settings.MiniMaximized = WindowState == WindowState.Maximized;
+        else _settings.NormalMaximized = WindowState == WindowState.Maximized;
+        if (WindowState == WindowState.Maximized)
+        {
+            // The top edge can maximize the player on a different display.
+            // Preserve its previous normal bounds, but restore on this screen.
+            if (_miniActive)
+            {
+                _settings.MiniDisplay ??= new SavedDisplay { X=.5,Y=.5 };
+                _settings.MiniDisplay.Id=DisplayInfo.For(this).Id;
+            }
+            return;
+        }
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r)) return;
         var d=DisplayInfo.For(this);
         var point=new SavedDisplay { Id=d.Id, X=SavedDisplay.Ratio(r.Left,d.Left,d.Width-(r.Right-r.Left)),
             Y=SavedDisplay.Ratio(r.Top,d.Top,d.Height-(r.Bottom-r.Top)) };
-        if (_miniActive) _settings.MiniDisplay=point;
+        if (_miniActive)
+        {
+            int width=r.Right-r.Left,height=r.Bottom-r.Top;
+            int tolerance=(int)Math.Ceiling(8*System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX);
+            point.EdgeX=SavedDisplay.Edge(r.Left-d.Left,d.Width,width,tolerance);
+            point.EdgeY=SavedDisplay.Edge(r.Top-d.Top,d.Height,height,tolerance);
+            bool tiled=ShellArranged(hwnd) || _externalPlacement &&
+                (point.EdgeX!=0 || point.EdgeY!=0 || height>=d.Height-tolerance || width>=d.Width-tolerance ||
+                 _settings.MiniDisplay?.HasTile==true);
+            if (tiled && d.Width>0 && d.Height>0)
+            {
+                point.TileWidth=Math.Min(1,width/(double)d.Width);
+                point.TileHeight=Math.Min(1,height/(double)d.Height);
+            }
+            _settings.MiniDisplay=point;
+        }
         else _settings.NormalDisplay=point;
         if (_miniActive) { _settings.MiniX = r.Left; _settings.MiniY = r.Top; }
         else { _settings.WindowX = r.Left; _settings.WindowY = r.Top; }
@@ -31,17 +67,19 @@ public partial class MainWindow
     {
         if (_restoreQueued || !IsLoaded || !IsVisible || _isExplicitExit) return;
         _restoreQueued = true;
+        int version=++_placementVersion;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             _restoreQueued = false;
-            if (!IsVisible || WindowState != WindowState.Normal || _nativeMove) return;
+            if (version!=_placementVersion || !IsVisible || WindowState != WindowState.Normal || _nativeMove) return;
+            if (_miniActive && ModePoint?.HasTile==true) _externalPlacement=true;
             ApplyDisplayScale(ModeDisplay());
             FitContent();
             KeepOnMonitor(true);
             // A cross-DPI move can change the frame size after WM_DPICHANGED.
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
             {
-                if (IsVisible && !_nativeMove && !_restoreQueued) KeepOnMonitor(true);
+                if (version==_placementVersion && IsVisible && !_nativeMove && !_restoreQueued) KeepOnMonitor(true);
             });
         });
     }
@@ -74,8 +112,15 @@ public partial class MainWindow
         int w = Math.Min(width,d.Width), h = Math.Min(height,d.Height);
         if (restore && ModePoint is { } point)
         {
-            x=SavedDisplay.Origin(point.X,d.Left,d.Width-w);
-            y=SavedDisplay.Origin(point.Y,d.Top,d.Height-h);
+            if (_miniActive && point.HasTile)
+            {
+                var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(this);
+                w=SavedDisplay.Extent(point.TileWidth,d.Width,(int)Math.Ceiling(MinWidth*dpi.DpiScaleX));
+                h=SavedDisplay.Extent(point.TileHeight,d.Height,(int)Math.Ceiling(MinHeight*dpi.DpiScaleY));
+                _externalPlacement=true;
+            }
+            x=SavedDisplay.Location(point.EdgeX,point.X,d.Left,d.Width,w);
+            y=SavedDisplay.Location(point.EdgeY,point.Y,d.Top,d.Height,h);
         }
         else if (restore && target is (int sx,int sy)) { x=sx; y=sy; }
         int left = LayoutOrder.ClampOrigin(x,w,d.Left,d.Left+d.Width);
@@ -84,7 +129,9 @@ public partial class MainWindow
         // Don't detach a native snap group because of the invisible window border.
         if (!restore && _externalPlacement && Math.Abs(left-rect.Left)<=8 && Math.Abs(top-rect.Top)<=8 &&
             width-w<=16 && height-h<=16) return;
-        SetWindowPos(hwnd,IntPtr.Zero,left,top,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
+        _placingTile=true;
+        try { SetWindowPos(hwnd,IntPtr.Zero,left,top,w,h,SWP_NOZORDER|SWP_NOACTIVATE); }
+        finally { _placingTile=false; }
     }
 
     internal void RefreshTrayDisplay()
@@ -99,6 +146,7 @@ public partial class MainWindow
         switch (msg)
         {
             case 0x0231: // WM_ENTERSIZEMOVE
+                ++_placementVersion;
                 _nativeMove = true;
                 _nativeResize = false;
                 break;
@@ -113,9 +161,10 @@ public partial class MainWindow
                     _manualHeightOverride = true;
                     if (_miniActive) _settings.MiniHeight = LayoutOrder.ValidMiniHeight(ActualHeight / _uiScale);
                 }
+                int moveVersion=_placementVersion;
                 Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
                 {
-                    if (_isExplicitExit || !IsVisible || _nativeMove) return;
+                    if (moveVersion!=_placementVersion || _isExplicitExit || !IsVisible || _nativeMove) return;
                     ApplyDisplayScale(DisplayInfo.For(this));
                     KeepOnMonitor(false);
                     SaveWindowPosition();

@@ -21,14 +21,40 @@ public partial class MediaStrip : UserControl
     private static Geometry Glyph(string path) { var g = Geometry.Parse(path); g.Freeze(); return g; }
     private MediaSession? _source;
     private bool _connected;
-    private bool _art;
+    private bool _art, _hasMedia, _compact;
+    private FrameworkElement? _action;
+    private Border? _card;
+    private Thickness _actionMargin;
+
+    internal void AlignAction(FrameworkElement action,Border card)
+    {
+        _card=card;
+        _action=action;
+        _actionMargin=action.Margin;
+        AlignTransport();
+    }
+
+    private void AlignTransport()
+    {
+        double height=Surface.Height+(SeekSpace.Visibility==Visibility.Visible ? SeekSpace.Height : 0);
+        if (Height!=height)
+        {
+            Height=height;
+            if (_card!=null) ContentHeight.InvalidatePath(this,_card);
+        }
+        // The loudness button is a sibling of this control and stays on the transport line.
+        if (_action==null) return;
+        var margin=_actionMargin;
+        if (SeekSpace.Visibility==Visibility.Visible && Visibility==Visibility.Visible)
+            margin.Bottom+=SeekSpace.Height;
+        if (_action.Margin!=margin) _action.Margin=margin;
+    }
 
     public MediaStrip()
     {
         InitializeComponent();
         MouseEnter+=(_,_)=>RefreshOverlay();
         MouseLeave+=(_,_)=>RefreshOverlay();
-        MediaVolume.GotMouseCapture+=(_,_)=>BeginVolume();
         SeekBar.GotMouseCapture+=(_,_)=>_seekRevision=_source?.Revision ?? -1;
         IsVisibleChanged += (_, _) => Connect();
         Loaded += (_, _) => Connect();
@@ -40,7 +66,8 @@ public partial class MediaStrip : UserControl
         _source = source;
         _art = settings.MediaArtwork;
         _options=settings;
-        SeekSpace.Visibility=settings.MediaSeek ? Visibility.Visible : Visibility.Collapsed;
+        UpdateArtwork(_art ? (Artwork.Background as ImageBrush)?.ImageSource : null);
+        if (!settings.MediaSeek || !settings.MediaCommands) ResetSource();
         Visibility = settings.MediaCommands ? Visibility.Visible : Visibility.Collapsed;
         Connect();
         if (_connected) source.SetArtwork(_art);
@@ -61,44 +88,63 @@ public partial class MediaStrip : UserControl
         if (!_connected) return;
         _connected = false;
         _source?.Detach(this);
-        HideBars();
+        ResetSource();
         Marquee();
-        Display("", "", null, null);
+        Display("", "", null, null, false);
     }
-
-    private bool _compact;
 
     internal void Compact(bool enabled)
     {
-        _compact = enabled;
-        RefreshOverlay();
-        Surface.Height = enabled ? 52 : 42;
-        ExtraRow.Height = new GridLength(enabled ? 32 : 0);
-        Grid.SetColumnSpan(Caption, enabled ? 2 : 1);
-        Grid.SetRow(Commands, enabled ? 1 : 0);
-        Grid.SetColumn(Commands, enabled ? 1 : 2);
-        Grid.SetColumnSpan(Commands, enabled ? 2 : 1);
+        _compact=enabled;
+        Surface.Height=enabled ? 34 : 42;
+        Artwork.Width=Artwork.Height=enabled ? 32 : 40;
+        Artwork.Margin=new Thickness(0,0,enabled ? 5 : 7,0);
+        TitleLine.Orientation=enabled ? Orientation.Horizontal : Orientation.Vertical;
+        foreach (Button key in Commands.Children)
+        {
+            key.Width=(key==Toggle ? 36 : 32) - (enabled ? 6 : 0);
+            key.Height=enabled ? 26 : 30;
+        }
         ShowCaption();
+        RefreshOverlay();
     }
 
     private void ShowCaption()
     {
-        ArtistText.Visibility = _compact || ArtistText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        string label = string.Join(" · ", new[] { TitleText.Text, ArtistText.Text }.Where(t => t.Length != 0));
-        TitleText.ToolTip = label.Length > 0 ? label : null;
+        bool title=TitleText.Text.Length!=0, artist=ArtistText.Text.Length!=0;
+        TitleText.Visibility=title ? Visibility.Visible : Visibility.Collapsed;
+        ArtistText.Visibility=artist ? Visibility.Visible : Visibility.Collapsed;
+        ArtistSeparator.Visibility=_compact && title && artist ? Visibility.Visible : Visibility.Collapsed;
+        TitleClip.ToolTip=title && artist ? TitleText.Text+" · "+ArtistText.Text :
+            title ? TitleText.Text : artist ? ArtistText.Text : null;
+        bool centered=_compact && !_hasMedia;
+        Grid.SetColumn(Commands,centered ? 0 : 2);
+        Grid.SetColumnSpan(Commands,centered ? 3 : 1);
+        Commands.HorizontalAlignment=centered ? HorizontalAlignment.Center : HorizontalAlignment.Right;
     }
 
-    internal void Display(string title, string artist, bool? playing, ImageSource? image)
+    private void UpdateArtwork(ImageSource? image)
     {
-        bool changed=TitleText.Text!=title;
-        TitleText.Text = title;
-        ArtistText.Text = artist;
+        bool show=_hasMedia && _art;
+        if (!show || image==null)
+        {
+            if (Artwork.Background==null || Artwork.Background is ImageBrush)
+                Artwork.SetResourceReference(Border.BackgroundProperty,"PillTrackBgBrush");
+        }
+        else if ((Artwork.Background as ImageBrush)?.ImageSource!=image)
+            Artwork.Background=new ImageBrush(image) { Stretch=Stretch.UniformToFill };
+        Artwork.Visibility=show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void Display(string title,string artist,bool? playing,ImageSource? image,bool hasMedia)
+    {
+        _hasMedia=hasMedia;
+        if (!hasMedia) title=artist="";
+        bool changed=TitleText.Text!=title || ArtistText.Text!=artist;
+        TitleText.Text=title;
+        ArtistText.Text=artist;
         ShowCaption();
-        ArtistText.ToolTip = artist.Length > 0 ? artist : null;
-        if (!_art) image = null;
-        if ((Artwork.Background as ImageBrush)?.ImageSource != image)
-            Artwork.Background = image == null ? null : new ImageBrush(image) { Stretch = Stretch.UniformToFill };
-        Artwork.Visibility = image == null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateArtwork(image);
         if (changed) Marquee();
         RefreshOverlay();
         PlayGlyph.Data = playing == true ? Pause : playing == false ? Play : Both;
@@ -122,7 +168,7 @@ internal sealed partial class MediaSession : IDisposable
     private Session? _session;
     private int _generation, _read;
     private bool _art, _disposed;
-    private bool? _playing;
+    private Status? _status;
     private string _title = "", _artist = "";
     private BitmapSource? _cover;
 
@@ -150,7 +196,14 @@ internal sealed partial class MediaSession : IDisposable
 
     private void Publish()
     {
-        foreach (var v in _views) v.Display(_title, _artist, _playing, _cover);
+        bool hasMedia=_session!=null && HasMedia(_status,_title,_artist,_cover!=null);
+        bool? playing=_status switch
+        {
+            Status.Playing => true,
+            Status.Paused or Status.Stopped => false,
+            _ => null
+        };
+        foreach (var v in _views) v.Display(_title,_artist,playing,_cover,hasMedia);
     }
 
     private async void Start(int generation)
@@ -196,7 +249,7 @@ internal sealed partial class MediaSession : IDisposable
         foreach(var view in _views) view.ResetSource();
         _title = _artist = "";
         _cover = null;
-        _playing = null;
+        _status = null;
     }
 
     private void SelectCurrent()
@@ -216,18 +269,18 @@ internal sealed partial class MediaSession : IDisposable
         RefreshMetadata();
     }
 
+    // Paused media still has a track. A stopped session may retain old metadata.
+    internal static bool HasMedia(Status? status,string title,string artist,bool cover) => status switch
+    {
+        Status.Closed or Status.Stopped => false,
+        Status.Playing or Status.Paused => true,
+        _ => title.Length!=0 || artist.Length!=0 || cover
+    };
+
     private void RefreshPlayback()
     {
-        try
-        {
-            _playing = _session?.GetPlaybackInfo()?.PlaybackStatus switch
-            {
-                Status.Playing => true,
-                Status.Paused or Status.Stopped => false,
-                _ => null
-            };
-        }
-        catch (Exception) { _playing = null; }
+        try { _status=_session?.GetPlaybackInfo()?.PlaybackStatus; }
+        catch (Exception) { _status=null; }
         Publish();
     }
 
@@ -243,6 +296,7 @@ internal sealed partial class MediaSession : IDisposable
             if (revision != _read) return;
             _title = Clean(m?.Title);
             _artist = Clean(m?.Artist);
+            if (_artist.Length==0) _artist=Clean(m?.AlbumArtist);
             loaded = true;
             _cover = null;
             Publish();

@@ -47,29 +47,25 @@
     </UserControl.Resources>
     <StackPanel Background="Transparent">
     <Grid x:Name="Surface" Height="42">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*"/><RowDefinition x:Name="ExtraRow" Height="0"/>
-        </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <Border x:Name="Artwork" Grid.RowSpan="2" CornerRadius="6" Width="40" Height="40" Margin="0,0,7,0" Visibility="Collapsed"/>
-        <StackPanel x:Name="Caption" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,4,0">
-            <DockPanel>
-                <local:VolumeSlider x:Name="MediaVolume" DockPanel.Dock="Right" Width="74" Margin="4,0,0,0" Height="18" RailHeight="2"
-                    Visibility="Collapsed" Style="{StaticResource MinimalSliderStyle}" IsMoveToPointEnabled="False"
-                    SmallChange="1" LargeChange="5" ValueChanged="VolumeChanged" DragFinished="VolumeFinished"/>
-                <Grid x:Name="TitleClip" ClipToBounds="True" VerticalAlignment="Center" SizeChanged="CaptionSized">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="TitleText" SizeChanged="CaptionSized" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}">
-                            <TextBlock.RenderTransform><TranslateTransform x:Name="TitleOffset"/></TextBlock.RenderTransform>
-                        </TextBlock>
-                    </StackPanel>
-                </Grid>
-            </DockPanel>
-            <TextBlock x:Name="ArtistText" FontSize="10.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMutedBrush}"/>
-        </StackPanel>
-        <StackPanel Grid.Column="2" x:Name="Commands" Orientation="Horizontal">
+        <Border x:Name="Artwork" CornerRadius="6" Width="40" Height="40" Margin="0,0,7,0" Visibility="Collapsed"/>
+        <Grid x:Name="TitleClip" Grid.Column="1" Margin="0,0,4,0" ClipToBounds="True"
+              VerticalAlignment="Center" SizeChanged="CaptionSized">
+            <StackPanel Orientation="Horizontal">
+                <StackPanel x:Name="TitleLine" SizeChanged="CaptionSized">
+                    <StackPanel.RenderTransform><TranslateTransform x:Name="TitleOffset"/></StackPanel.RenderTransform>
+                    <TextBlock x:Name="TitleText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock x:Name="ArtistSeparator" Text=" · " FontSize="11" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextMutedBrush}" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ArtistText" FontSize="10.5" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextMutedBrush}"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+        <StackPanel Grid.Column="2" x:Name="Commands" Orientation="Horizontal" VerticalAlignment="Center">
             <Button Tag="177" Click="TransportClick" Style="{StaticResource Transport}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=PrevTrack}">
                 <Path Data="M0,0H2V12H0Z M13,0L3,6L13,12Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
@@ -82,12 +78,25 @@
             </Button>
         </StackPanel>
     </Grid>
-    <Grid x:Name="SeekSpace" Height="14" Visibility="Collapsed" Background="Transparent">
-        <local:VolumeSlider x:Name="SeekBar" RailHeight="2" Minimum="0" Maximum="1000" Focusable="False"
-            Style="{StaticResource MinimalSliderStyle}" Visibility="Hidden" IsMoveToPointEnabled="False"
-            ValueChanged="PositionChanged" DragFinished="PositionFinished">
-            <local:VolumeSlider.LayoutTransform><ScaleTransform ScaleY=".75"/></local:VolumeSlider.LayoutTransform>
-        </local:VolumeSlider>
+    <Grid x:Name="SeekSpace" Height="18" Visibility="Collapsed" Background="Transparent">
+        <Grid x:Name="SeekContents" Visibility="Hidden" TextElement.FontSize="10" TextElement.Foreground="{DynamicResource TextMutedBrush}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="PositionText" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+            <local:VolumeSlider x:Name="SeekBar" Grid.Column="1" Margin="5,0" RailHeight="2" Minimum="0" Maximum="1000" Height="18" Focusable="False"
+                Foreground="{DynamicResource SeekBrush}" Style="{StaticResource MinimalSliderStyle}" IsMoveToPointEnabled="False"
+                AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaSeek}"
+                MouseEnter="PreviewPosition" MouseMove="PreviewPosition" MouseLeave="EndPreview"
+                ValueChanged="PositionChanged" DragFinished="PositionFinished"/>
+            <TextBlock x:Name="DurationText" Grid.Column="2" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+            <Canvas Grid.ColumnSpan="3" IsHitTestVisible="False">
+                <Border x:Name="PreviewBadge" Visibility="Collapsed" Canvas.Top="-19"
+                        CornerRadius="5" Padding="6,1" Background="{DynamicResource PopupBgBrush}"
+                        BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1">
+                    <TextBlock x:Name="PreviewTime" Typography.NumeralAlignment="Tabular"
+                               FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                </Border>
+            </Canvas>
+        </Grid>
     </Grid>
     </StackPanel>
 </UserControl>

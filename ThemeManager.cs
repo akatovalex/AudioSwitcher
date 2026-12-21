@@ -137,24 +137,29 @@ public static class ThemeManager
         }
 
         var output=IconAssets.GetAccentColor();
-        var mic=IconAssets.GetMicColor();
-        if (SignalMath.Similar(output.R,output.G,output.B,mic.R,mic.G,mic.B))
-        {
-            RgbToHsl(output,out double hue,out _,out _);
-            var card=(GetBrush("CardBgBrush") as SolidColorBrush)?.Color ?? Colors.Black;
-            bool light=card.R+card.G+card.B>384;
-            var other=HslToRgb(hue+150.0/360,.78,light ? .37 : .66);
-            SetBrushColor("CommsAccentBrush",other);
-            SetBrushColor("CommsSoftBgBrush",HslToRgb(hue+150.0/360,.42,light ? .91 : .18));
-        }
-        // A related shade for per-app activity. Keep the volume rails and
-        // accent chosen by the theme intact.
+        var card=(GetBrush("CardBgBrush") as SolidColorBrush)?.Color ?? Colors.Black;
+        bool light=card.R+card.G+card.B>384;
+        SetBrush("SeekBrush",light ? "#6B727B" : "#BDC3CB");
         RgbToHsl(output,out var baseHue,out var saturation,out var brightness);
         var signal=HslToRgb(baseHue-.065,Math.Max(saturation,.45),brightness);
-        var ink=IconAssets.GetMicColor();
-        if (SignalMath.Similar(signal.R,signal.G,signal.B,ink.R,ink.G,ink.B))
-            signal=HslToRgb(baseHue+.065,Math.Max(saturation,.45),brightness);
         SetBrushColor("AppSignalBrush",Color.FromArgb(100,signal.R,signal.G,signal.B));
+
+        // In a dynamic palette two blues can differ greatly in brightness alone.
+        static (int,int,int) Rgb(Color c) => (c.R,c.G,c.B);
+        bool Visible(Color c) => SignalMath.Distinct(Rgb(c),Rgb(output)) &&
+            SignalMath.Distinct(Rgb(c),Rgb(signal)) && SignalMath.Contrast(Rgb(c),Rgb(card))>=3;
+        if (!Visible(IconAssets.GetMicColor()))
+        {
+            foreach (int offset in new[]{150,120,210,90,240,180})
+            {
+                double hue=baseHue+offset/360d;
+                var other=HslToRgb(hue,.8,light ? .30 : .72);
+                if (!Visible(other)) continue;
+                SetBrushColor("CommsAccentBrush",other);
+                SetBrushColor("CommsSoftBgBrush",HslToRgb(hue,.42,light ? .91 : .18));
+                break;
+            }
+        }
         ThemeChanged?.Invoke();
     }
 

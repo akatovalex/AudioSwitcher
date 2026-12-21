@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Input;
@@ -9,7 +10,6 @@ namespace AudioSwitch;
 internal sealed partial class MediaSession
 {
     public int Revision { get; private set; }
-    public AudioManager? Audio { get; set; }
     internal string Owner
     {
         get { try { return _session?.SourceAppUserModelId ?? ""; } catch (Exception) { return ""; } }
@@ -54,11 +54,8 @@ public partial class MediaStrip
 {
     private bool _suspended,_syncOverlay;
     private AppSettings? _options;
-    private int _seekRevision=-1, _volumeRevision=-1;
+    private int _seekRevision=-1;
     private SeekRange? _timeline;
-    private AppVolume? _app;
-    private long _lastVolumeRead;
-    private string _lastOwner="";
 
     internal void Suspend(bool value)
     {
@@ -71,7 +68,7 @@ public partial class MediaStrip
     private void Marquee()
     {
         TitleOffset.BeginAnimation(TranslateTransform.XProperty,null);
-        double overflow=TitleText.ActualWidth-TitleClip.ActualWidth;
+        double overflow=TitleLine.ActualWidth-TitleClip.ActualWidth;
         if (!_connected || !IsVisible || _suspended || TitleClip.ActualWidth<1 || overflow<1) return;
         var journey=TimeSpan.FromSeconds(Math.Max(1.2,overflow/30));
         var hold=TimeSpan.FromSeconds(1.6);
@@ -84,117 +81,71 @@ public partial class MediaStrip
 
     internal void ResetSource()
     {
-        _lastOwner="";
-        _lastVolumeRead=0;
-        HideBars();
-    }
-
-    private void HideBars()
-    {
-        _volumeRevision=_seekRevision=-1;
-        _lastVolumeRead=0;
+        _seekRevision=-1;
         _timeline=null;
-        _app=null;
-        MediaVolume.Visibility=Visibility.Collapsed;
-        SeekBar.Visibility=Visibility.Hidden;
+        ShowTimeline(false,false);
     }
 
-    // Driven by hover and the existing mixer refresh. The collapsed player,
-    // closed flyout and background window perform no timeline polling.
+    internal void ShowTimeline(bool available,bool show)
+    {
+        if (!available || !show) PreviewBadge.Visibility=Visibility.Collapsed;
+        SeekContents.Visibility=available && show ? Visibility.Visible : Visibility.Hidden;
+        SeekSpace.Visibility=available ? Visibility.Visible : Visibility.Collapsed;
+        AlignTransport();
+    }
+
+    // Leave room only for a usable timeline. Hover changes visibility without moving the row.
     internal void RefreshOverlay()
     {
-        if (!_connected || _source==null || _options==null || _suspended ||
-            !(IsMouseOver || SeekBar.IsMouseCaptured || MediaVolume.IsMouseCaptured))
+        if (!_connected || !_hasMedia || _source==null || _options?.MediaSeek!=true || _suspended)
         {
-            HideBars();
+            ResetSource();
             return;
         }
-        _syncOverlay=true;
-        try
+        if (_seekRevision>=0 || SeekBar.IsMouseCaptured) return;
+        bool show=IsMouseOver || !_options.HideSeekUntilHover;
+        if (!show && _timeline!=null)
         {
-            if (_options.MediaSeek && !SeekBar.IsMouseCaptured)
-            {
-                _timeline=_source.Timeline();
-                if (_timeline is { } range)
-                {
-                    SeekBar.Value=range.Fraction*1000;
-                    UpdateTime();
-                }
-                SeekBar.Visibility=_timeline!=null ? Visibility.Visible : Visibility.Hidden;
-            }
-            else if (!_options.MediaSeek)
-            {
-                _seekRevision=-1;
-                SeekBar.Visibility=Visibility.Hidden;
-            }
-            if (!_options.MiniVolume || !_compact)
-            {
-                _app=null;
-                MediaVolume.Visibility=Visibility.Collapsed;
-                return;
-            }
-            if (MediaVolume.IsMouseCaptured) return;
-            var owner=_source.Owner;
-            long now=Environment.TickCount64;
-            if (owner!=_lastOwner || _lastVolumeRead==0 || now-_lastVolumeRead>=500)
-            {
-                _lastVolumeRead=now;
-                _lastOwner=owner;
-                _app=_source.Audio?.FindMediaVolume(owner);
-                _volumeRevision=_source.Revision;
-            }
-            if (_app!=null)
-            {
-                MediaVolume.Value=_app.Percent;
-                VolumeHint();
-            }
-            MediaVolume.Visibility=_app==null ? Visibility.Collapsed : Visibility.Visible;
+            ShowTimeline(true,false);
+            return;
         }
-        finally { _syncOverlay=false; }
+        _timeline=_source.Timeline();
+        if (_timeline is { } range && show)
+        {
+            _syncOverlay=true;
+            try
+            {
+                SeekBar.Value=range.Fraction*1000;
+                UpdateTime();
+            }
+            finally { _syncOverlay=false; }
+        }
+        ShowTimeline(_timeline!=null,show);
     }
 
-    private bool _validDrag;
-    private void BeginVolume()
+    private void PreviewPosition(object sender,MouseEventArgs e)
     {
-        _validDrag=false;
-        if (_source==null || _app==null || !_source.Current(_app.Source)) return;
-        var latest=_source.Audio?.FindMediaVolume(_app.Source);
-        _validDrag=latest?.Pid==_app.Pid;
-        if (!_validDrag) ResetSource();
+        if (_timeline is not { } range || SeekBar.FractionAt(e) is not double fraction) return;
+        // Preview uses the same playable limits and thumb geometry as the actual click.
+        // Never write the slider or send a transport command on pointer movement.
+        PreviewTime.Text=range.Preview(fraction);
+        PreviewBadge.Visibility=Visibility.Visible;
+        PreviewBadge.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+        double width=PreviewBadge.DesiredSize.Width;
+        Canvas.SetLeft(PreviewBadge,Math.Clamp(e.GetPosition(SeekContents).X-width/2,
+            0,Math.Max(0,SeekContents.ActualWidth-width)));
     }
 
-    private void VolumeHint()
-    {
-        if (_app!=null) MediaVolume.ToolTip=$"{_app.Name} · {MediaVolume.Value:0}%\n{Loc.Instance.AppVolumeHint}";
-    }
+    private void EndPreview(object sender,MouseEventArgs e) => PreviewBadge.Visibility=Visibility.Collapsed;
 
-    private void VolumeChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_syncOverlay || _source==null || _app==null || _volumeRevision!=_source.Revision ||
-            !MediaVolume.IsVisible || !_compact || _options?.MiniVolume!=true) return;
-        if (MediaVolume.IsMouseCaptured ? !_validDrag : !_source.Current(_app.Source)) return;
-        var percent=(int)Math.Round(e.NewValue);
-        if (percent==_app.Percent) return;
-        _app=_app with { Percent=percent };
-        VolumeHint();
-        _source.Audio?.QueueMediaVolume(_app,percent);
-    }
-
-    private void VolumeFinished(object? sender,EventArgs e)
-    {
-        _validDrag=false;
-        if (!IsMouseOver) HideBars();
-    }
-
-    private static string Format(long ticks)
-    {
-        var t=TimeSpan.FromTicks(Math.Max(0,ticks));
-        return t.TotalHours>=1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
-    }
     private void UpdateTime()
     {
         if (_timeline is { } r)
-            SeekBar.ToolTip=Format(r.Target(SeekBar.Value/1000)-r.Start)+" / "+Format(r.End-r.Start);
+        {
+            long position=_syncOverlay ? r.Position : r.Target(SeekBar.Value/1000);
+            PositionText.Text=SeekRange.Format(position-r.Start);
+            DurationText.Text=SeekRange.Format(r.End-r.Start);
+        }
     }
     private void PositionChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
     {
@@ -207,6 +158,6 @@ public partial class MediaStrip
         if (_connected && _options?.MediaSeek==true && revision>=0 && SeekBar.IsVisible &&
             _timeline!=null && Mouse.LeftButton==MouseButtonState.Released)
             _source?.Seek(revision,SeekBar.Value/1000);
-        if (!IsMouseOver) HideBars();
+        if (!IsMouseOver) RefreshOverlay();
     }
 }

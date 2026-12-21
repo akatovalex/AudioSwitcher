@@ -1576,8 +1576,7 @@ public sealed partial class AudioManager : IDisposable
         VisitSessions(_enumerator, pid, isSystemSounds, action, null);
 
     private static void VisitSessions(IMMDeviceEnumerator devices, uint pid, bool isSystemSounds,
-        Action<ISimpleAudioVolume>? action, List<ISimpleAudioVolume>? retained,
-        Action<uint,AudioSessionState,ISimpleAudioVolume>? inspect=null)
+        Action<ISimpleAudioVolume>? action, List<ISimpleAudioVolume>? retained)
     {
         if (devices.EnumAudioEndpoints(EDataFlow.eRender, DEVICE_STATE_ACTIVE, out var collection) != 0 || collection == null)
             return;
@@ -1625,11 +1624,6 @@ public sealed partial class AudioManager : IDisposable
                                     if (!isSys && (pidResult < 0 || sessionPid == 0))
                                         continue;
 
-                                    if (inspect!=null)
-                                    {
-                                        if (!isSys && pidResult==0) inspect(sessionPid,state,simpleVol);
-                                        continue;
-                                    }
                                     if ((isSystemSounds && isSys) || (!isSystemSounds && !isSys && sessionPid == pid))
                                     {
                                         if (retained != null)
@@ -1700,7 +1694,6 @@ public sealed partial class AudioManager : IDisposable
                 }
                 else
                 {
-                    if (target.MediaSource!=null && !MatchesSource(target.ProcessId,target.MediaSource,out _)) return;
                     VisitSessions(_devices, target.ProcessId, target.SystemSounds, null, _sessions);
                     if (_sessions.Count == 0) return;
                 }

@@ -8,6 +8,9 @@ namespace AudioSwitch;
 // card before allocating the other edge, regardless of display order.
 public sealed class PriorityBody : Panel
 {
+    internal FrameworkElement? AppRows, AppHeading;
+    private double _appsHeight;
+
     private UIElement Primary => Children[0].Visibility == Visibility.Collapsed ? Children[1] : Children[0];
     private UIElement Secondary => Primary == Children[0] ? Children[1] : Children[0];
 
@@ -21,7 +24,16 @@ public sealed class PriorityBody : Panel
         tail.Measure(natural);
         double h = head.DesiredSize.Height, other = tail.DesiredSize.Height;
         double remaining = Math.Max(0, available.Height - h);
-        double allocated = LayoutOrder.MicSpace(remaining,other);
+        _appsHeight=0;
+        if (other>0 && AppRows!=null && AppHeading!=null)
+        {
+            // Measure the entire app stack (not the ScrollViewer viewport).
+            // Reserve its natural height before spending any space on the mic.
+            AppRows.Measure(natural);
+            AppHeading.Measure(natural);
+            _appsHeight=AppRows.DesiredSize.Height+AppHeading.DesiredSize.Height;
+        }
+        double allocated = LayoutOrder.MicSpace(remaining,other,_appsHeight);
         if (allocated<other) tail.Measure(new Size(available.Width,allocated));
         double used = h + allocated;
         var space = new Size(available.Width, Math.Max(0, available.Height - used));
@@ -56,7 +68,7 @@ public sealed class PriorityBody : Panel
         }
         Dock(Primary, Math.Min(size.Height, Primary.DesiredSize.Height));
         double other = Secondary.DesiredSize.Height;
-        double mic = LayoutOrder.MicSpace(bottom-top,other);
+        double mic = LayoutOrder.MicSpace(bottom-top,other,_appsHeight);
         if (mic>0) Dock(Secondary,mic);
         else Secondary.Arrange(new Rect(0,size.Height,size.Width,0));
         for (int i = 2; i < Children.Count; i++)

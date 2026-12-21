@@ -84,12 +84,23 @@ public sealed class VolumeSlider : Slider
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetCursorPos(out CursorPoint point);
 
+    private double Fraction(double x,Thumb thumb)
+    {
+        double fraction=LayoutOrder.Position(x,_track!.ActualWidth,thumb.ActualWidth);
+        return IsDirectionReversed ? 1-fraction : fraction;
+    }
+
+    internal double? FractionAt(MouseEventArgs e)
+    {
+        if (_track?.Thumb is not Thumb thumb || _track.ActualWidth<=thumb.ActualWidth) return null;
+        double x=e.GetPosition(_track).X;
+        return double.IsFinite(x) ? Fraction(x-(_dragging ? _offset : 0),thumb) : null;
+    }
+
     private void MoveTo(double x)
     {
         if (_track?.Thumb is not Thumb thumb || !double.IsFinite(x)) return;
-        double fraction = LayoutOrder.Position(x - _offset, _track.ActualWidth, thumb.ActualWidth);
-        if (IsDirectionReversed) fraction = 1 - fraction;
-        SetCurrentValue(ValueProperty, LayoutOrder.SliderValue(fraction, Minimum, Maximum, IsSnapToTickEnabled ? TickFrequency : 0));
+        SetCurrentValue(ValueProperty, LayoutOrder.SliderValue(Fraction(x-_offset,thumb), Minimum, Maximum, IsSnapToTickEnabled ? TickFrequency : 0));
     }
 
     protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)

@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.2.8", branch = "release/" + version, tag = "v" + version;
+const string version = "1.3.0", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -36,6 +36,8 @@ try
     if (Git(repo,"ls-remote","--refs","origin","refs/tags/"+tag,"refs/heads/"+branch) != "")
         throw new InvalidOperationException("Remote tag or branch already exists. Check GitHub Releases and Actions.");
     bool prepare = args[0] == "prepare";
+    if (!prepare && !Directory.Exists(tree))
+        throw new InvalidOperationException($"No worktree for {tag}. Run Prepare.bat and wait for 'Ready locally' before publishing.");
     if (prepare && !Directory.Exists(tree))
         Git(repo,"worktree","add","--no-track","-b",branch,tree,"origin/main");
     if (!File.Exists(Path.Combine(tree,".git")) || Git(tree,"branch","--show-current")!=branch ||
@@ -82,7 +84,11 @@ try
         Verify();
         Git(tree,"diff","--cached","--check");
         Console.WriteLine(Git(tree,"diff","--cached","--stat"));
-        Build(tree);
+        try { Build(tree); }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Build failed for {tag}. No release commit was created. Fix the error above and rerun Prepare.bat. Do not run Publish.bat yet. {ex.Message}",ex);
+        }
         var docs = Path.Combine(tree,"docs","screenshots");
         Directory.CreateDirectory(docs);
         foreach (var image in images)
@@ -104,8 +110,14 @@ try
         Console.WriteLine(Git(tree,"commit","-F",Path.Combine(root,"commit.txt")));
         head=Git(tree,"rev-parse","HEAD");
     }
-    if (Git(tree,"show","-s","--format=%P",head)!=basis || Git(tree,"status","--porcelain")!="")
-        throw new InvalidOperationException("Expected one clean release commit on the current origin/main.");
+    if (head==basis)
+        throw new InvalidOperationException($"No release commit for {tag}. Preparation did not finish. Run Prepare.bat and wait for 'Ready locally'. Nothing pushed.");
+    var parent=Git(tree,"show","-s","--format=%P",head);
+    if (parent!=basis)
+        throw new InvalidOperationException($"Release parent {parent} differs from origin/main {basis}. Review history in {tree}. Nothing pushed.");
+    var status=Git(tree,"status","--porcelain");
+    if (status!="")
+        throw new InvalidOperationException($"Uncommitted changes in {tree}. Review these paths before publishing. Nothing pushed.\n{status}");
     Verify();
     foreach (var image in images)
         if (Git(tree,"ls-files","--","docs/screenshots/"+image) == "")

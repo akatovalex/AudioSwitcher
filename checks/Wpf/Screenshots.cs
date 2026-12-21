@@ -33,8 +33,8 @@ internal static class Screenshots
         }
         var image = new DrawingImage(cover);
         main.ApplyTabSelection("Mixer");
-        main.MediaButtons.Display("Сумерки", "Аудио · демо", true, image);
-        tray.TrayMedia.Display("Сумерки", "Аудио · демо", true, image);
+        main.MediaButtons.Display("Сумерки", "Аудио · демо", true, image, true);
+        tray.TrayMedia.Display("Сумерки", "Аудио · демо", true, image, true);
         main.MasterDeviceName.Text = "Наушники · USB Audio";
         main.MasterSlider.Value = 64;
         main.MasterPercentText.Text = "64%";
@@ -53,6 +53,11 @@ internal static class Screenshots
 
         main.Settings.MiniPlayer = true;
         main.ApplyNewSettings();
+        // Demonstration of the hover state, entirely synthetic.
+        main.MediaButtons.ShowTimeline(true,true);
+        main.MediaButtons.SeekBar.Value=333;
+        main.MediaButtons.PositionText.Text="1:08";
+        main.MediaButtons.DurationText.Text="3:24";
         Capture(main, "mini", main.Width, () => main.MeasureTabHeight(1000));
 
         tray.RefreshIfVisible(1);

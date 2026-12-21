@@ -1,4 +1,5 @@
 using AudioSwitch;
+using Status = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -67,6 +68,7 @@ internal static class Smoke
             if (main.Settings.ReverseOrder || main.MasterSlider.RailHeight != 7 ||
                 main.MainMicSlider.RailHeight != 7 || flyout.TrayMasterSlider.RailHeight != 7)
                 throw new InvalidOperationException("Incorrect layout defaults or slider metrics.");
+            CheckPriorities();
             CheckTabSizing(main, flyout);
             CheckMiniAndMedia(main);
             if (args is ["--screenshots", var path]) Screenshots.Write(path);
@@ -75,13 +77,46 @@ internal static class Smoke
         finally { ThemeManager.Shutdown(); }
     }
 
+    // Reserve all 3 app rows before allocating space to the secondary mic.
+    private static void CheckPriorities()
+    {
+        foreach (bool reverse in new[]{false,true})
+        {
+            var panel=new PriorityBody();
+            var output=new Border { Height=100 };
+            var mic=new Border { Height=80 };
+            var rows=new Border { Height=150 };
+            var heading=new Border { Height=20 };
+            var list=new StackPanel();
+            list.Children.Add(heading);
+            list.Children.Add(rows);
+            panel.AppHeading=heading;
+            panel.AppRows=rows;
+            panel.Children.Add(output);
+            panel.Children.Add(mic);
+            panel.Children.Add(list);
+            Grid.SetRow(output,reverse ? 2 : 0);
+            Grid.SetRow(mic,reverse ? 0 : 2);
+            foreach (int height in new[]{350,285,250,350})
+            {
+                panel.Measure(new Size(340,height));
+                panel.Arrange(new Rect(0,0,340,height));
+                var slot=LayoutInformation.GetLayoutSlot(list);
+                var second=LayoutInformation.GetLayoutSlot(mic);
+                if (slot.Height<Math.Min(170,height-100) || (height<300 && second.Height>0) ||
+                    (height==350 && second.Height<80))
+                    throw new InvalidOperationException("Microphone reduced the available application height.");
+            }
+        }
+    }
+
     // Exercise production settings application without sending system media commands.
     private static void CheckMiniAndMedia(MainWindow main)
     {
         static FrameworkElement Element(MainWindow window, string name) =>
             (FrameworkElement)window.FindName(name);
         var settings = main.Settings;
-        if (!settings.MediaCommands || !settings.MediaArtwork || !settings.TrayQuickMenu || !settings.ShowMiniButton || settings.MiniPlayer)
+        if (!settings.MediaCommands || !settings.MediaArtwork || !settings.TrayQuickMenu || !settings.MediaSeek || !settings.HideSeekUntilHover || settings.HighlightActivity || settings.MiniPlayer)
             throw new InvalidOperationException("Unexpected defaults for new settings.");
         settings.LastTab = "Input";
         main.ApplyTabSelection("Input");
@@ -99,6 +134,38 @@ internal static class Smoke
         var media = main.MediaButtons;
         if (!media.Commands.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(new[] { "177", "179", "176" }))
             throw new InvalidOperationException("Unexpected media command layout.");
+        if (MediaSession.HasMedia(Status.Closed,"stale","artist",true) || MediaSession.HasMedia(Status.Stopped,"stale","artist",false) ||
+            !MediaSession.HasMedia(Status.Paused,"","",false) || !MediaSession.HasMedia(Status.Playing,"","",false))
+            throw new InvalidOperationException("Incorrect media presence.");
+        media.Display("","",null,null,false);
+        if (media.Artwork.Visibility!=Visibility.Collapsed || media.SeekSpace.Visibility!=Visibility.Collapsed ||
+            main.MasterHeader.Visibility!=Visibility.Collapsed || main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Idle player must not reserve cover, seek or label space.");
+        media.Display("Track","Artist",true,null,true);
+        if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height>40 ||
+            media.TitleLine.Orientation!=Orientation.Horizontal || media.ArtistSeparator.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Missing cover placeholder or inline caption.");
+        var demo=new System.Windows.Media.DrawingImage();
+        media.Display("Song","Channel",false,demo,true);
+        if (media.Artwork.Background is not System.Windows.Media.ImageBrush)
+            throw new InvalidOperationException("Received album art not shown.");
+        media.Display("Song","Channel",false,null,true);
+        if (media.Artwork.Background is System.Windows.Media.ImageBrush || media.Artwork.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Stale artwork or missing placeholder on pause.");
+        settings.MediaArtwork=false;
+        settings.MiniShowPercent=true;
+        main.ApplyNewSettings();
+        if (media.Artwork.Visibility!=Visibility.Collapsed || main.MasterHeader.Visibility!=Visibility.Collapsed ||
+            main.MasterInlinePercent.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Percent alone should be beside slider.");
+        settings.MiniShowDeviceName=true;
+        main.ApplyNewSettings();
+        if (main.MasterHeader.Visibility!=Visibility.Visible || main.MasterPercentText.Visibility!=Visibility.Visible ||
+            main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Output caption and percentage.");
+        settings.MiniShowDeviceName=settings.MiniShowPercent=false;
+        settings.MediaArtwork=true;
+        media.Display("","",null,null,false);
         settings.MediaCommands = false;
         main.ApplyNewSettings();
         if (media.Visibility != Visibility.Collapsed || Element(main, "ArtworkCheck").IsEnabled)
@@ -115,10 +182,9 @@ internal static class Smoke
             throw new InvalidOperationException("Input tab or media controls not restored.");
         settings.MiniPlayer = true;
         main.ApplyNewSettings();
-        settings.ShowMiniButton = false;
         settings.MiniPlayer = false;
         main.ApplyNewSettings();
-        if (main.Width != 384 || settings.MiniPlayer || main.MiniToggle.Visibility != Visibility.Collapsed ||
+        if (main.Width != 384 || settings.MiniPlayer || main.MiniToggle.Visibility != Visibility.Visible ||
             main.NavHost.Visibility != Visibility.Visible || main.TabInput.IsChecked != true)
             throw new InvalidOperationException("Disabling mini mode lost the previous tab.");
         for (int loop=0;loop<30;loop++)
@@ -127,7 +193,7 @@ internal static class Smoke
             settings.MediaSeek=loop%2==0;
             main.ApplyNewSettings();
             if(main.MiniMicButton.Visibility!=Visibility.Visible || main.MiniBack.Visibility!=Visibility.Visible ||
-                (main.MediaButtons.SeekSpace.Visibility==Visibility.Visible)!=settings.MediaSeek)
+                main.MediaButtons.SeekSpace.Visibility!=Visibility.Collapsed || main.MasterHeader.Visibility!=Visibility.Collapsed)
                 throw new InvalidOperationException("Mini controls not restored.");
             settings.MiniPlayer=false;
             main.ApplyNewSettings();
@@ -208,7 +274,7 @@ internal static class Smoke
             {
                 main.ApplyTabSelection(tab);
                 if (tab == "Mixer") main.MainMicSection.Visibility = Visibility.Visible;
-                Arrange(main, 800, 212);
+                Arrange(main, 800, Math.Max(main.MinHeight,230));
                 FrameworkElement card = tab == "Input" ? main.MainMicSection : main.MasterCard;
                 var y = card.TranslatePoint(new Point(), main.AudioBody).Y;
                 if (card.Visibility != Visibility.Visible || card.ActualHeight <= 0 ||
@@ -223,8 +289,25 @@ internal static class Smoke
             flyout.RefreshIfVisible(zoom);
             double width = 350 * zoom + 8;
             flyout.ApplyTabLayout(TrayFlyoutMode.Mixer);
-            double small = flyout.MeasureTabHeight(width, 1100);
-            Arrange(flyout, width, small);
+            // Compare settled layout at the same scale and content, including at 80%.
+            double MeasureMixer(string phase)
+            {
+                double initial=flyout.MeasureTabHeight(width,1100);
+                Arrange(flyout,width,initial);
+                double settled=flyout.MeasureTabHeight(width,1100);
+                if (initial!=settled) Arrange(flyout,width,settled);
+                double gap=(flyout.TrayAppsPanel.ActualHeight-flyout.TrayAppStack.DesiredSize.Height)*zoom;
+                double final=flyout.MeasureTabHeight(width,1100);
+                string info=$"{phase} x{zoom:F2}, initial={initial:F2}, settled={settled:F2}, final={final:F2}, gap={gap:F2}, master={flyout.TrayMasterCard.ActualHeight:F2}, mic={flyout.TrayMicSection.ActualHeight:F2}, media={flyout.TrayMedia.ActualHeight:F2}";
+                Console.WriteLine(info);
+                // FitHeight rounds up and reserves one DIP. Neither an empty row
+                // nor a clipped card is allowed after WPF has applied the templates.
+                if (settled!=final || gap < -.5 || gap > 2.1 ||
+                    flyout.TrayMasterHeader.Visibility!=Visibility.Visible || flyout.TrayMedia.Surface.Height!=42)
+                    throw new InvalidOperationException("Tray mixer geometry. "+info);
+                return settled;
+            }
+            double small=MeasureMixer("Initial mixer");
             flyout.ApplyTabLayout(TrayFlyoutMode.Audio);
             flyout.TrayActiveDevicesList.ItemsSource = Rows(7);
             double audio = flyout.MeasureTabHeight(width, 1100);
@@ -234,9 +317,21 @@ internal static class Smoke
             flyout.TrayActiveDevicesList.ItemsSource = Rows(32, true);
             if (flyout.MeasureTabHeight(width, 600) != 600)
                 throw new InvalidOperationException("Tray work area cap.");
+            flyout.ApplyTabLayout(TrayFlyoutMode.Mini);
+            double mini=flyout.MeasureTabHeight(width,1100);
+            Arrange(flyout,width,mini);
+            if (flyout.TrayMasterCard.Visibility!=Visibility.Visible || flyout.TrayMicSection.Visibility!=Visibility.Collapsed ||
+                flyout.DeviceScroll.Visibility!=Visibility.Collapsed || flyout.TrayAppsPanel.Visibility!=Visibility.Collapsed ||
+                flyout.TrayMasterHeader.Visibility!=Visibility.Collapsed || flyout.TrayMedia.Surface.Height!=34 || mini>=audio || main.Settings.MiniPlayer)
+                throw new InvalidOperationException("Tray mini tab should only show primary audio and transport.");
             flyout.ApplyTabLayout(TrayFlyoutMode.Mixer);
-            if (flyout.MeasureTabHeight(width, 1100) != small)
-                throw new InvalidOperationException("Tray mixer gap.");
+            double restored=MeasureMixer("After mini");
+            if (restored!=small) throw new InvalidOperationException($"Tray mixer height changed at {zoom}: {small} -> {restored}.");
+            flyout.ApplyTabLayout(TrayFlyoutMode.Mini);
+            Arrange(flyout,width,flyout.MeasureTabHeight(width,1100));
+            flyout.ApplyTabLayout(TrayFlyoutMode.Mixer);
+            if (MeasureMixer("Repeated mini")!=small)
+                throw new InvalidOperationException($"Tray mixer accumulated space at {zoom}.");
         }
         Console.WriteLine("Tab sizing verified for main window and tray.");
     }

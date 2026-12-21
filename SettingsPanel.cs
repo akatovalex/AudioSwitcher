@@ -8,8 +8,9 @@ namespace AudioSwitch;
 public partial class MainWindow
 {
     private DisplayInfo? _trayDisplay;
-    private double TrayScale => _settings.ScaleFor(SurfaceMode.Tray,_trayDisplay?.Key ?? "");
-    private SurfaceMode _editing;
+    internal double FlyoutScale(TrayFlyoutMode mode) => _settings.ScaleFor(
+        mode==TrayFlyoutMode.Mini ? SurfaceMode.Mini : SurfaceMode.Tray, _trayDisplay?.Key ?? "");
+    private double TrayScale => FlyoutScale(_trayFlyout?.LastMode ?? TrayFlyoutMode.Mixer);
     private string _editDisplay = "";
     private bool _syncScale;
 
@@ -30,7 +31,9 @@ public partial class MainWindow
         SignalMetersCheck.IsChecked=_settings.SignalMeters;
         HighlightActivityCheck.IsChecked=_settings.HighlightActivity;
         ReduceLoadCheck.IsChecked=_settings.ReduceLoad;
-        MiniVolumeCheck.IsChecked=_settings.MiniVolume;
+        MiniShowDeviceNameCheck.IsChecked=_settings.MiniShowDeviceName;
+        MiniShowPercentCheck.IsChecked=_settings.MiniShowPercent;
+        HideSeekUntilHoverCheck.IsChecked=_settings.HideSeekUntilHover;
         MediaSeekCheck.IsChecked=_settings.MediaSeek;
         if (!PageButtons.Children.OfType<RadioButton>().Any(b=>b.IsChecked==true))
             ((RadioButton)PageButtons.Children[0]).IsChecked=true;
@@ -46,7 +49,9 @@ public partial class MainWindow
         _settings.HighlightActivity=HighlightActivityCheck.IsChecked==true;
         _settings.SignalMeters=SignalMetersCheck.IsChecked==true;
         _settings.ReduceLoad=ReduceLoadCheck.IsChecked==true;
-        _settings.MiniVolume=MiniVolumeCheck.IsChecked==true;
+        _settings.MiniShowDeviceName=MiniShowDeviceNameCheck.IsChecked==true;
+        _settings.MiniShowPercent=MiniShowPercentCheck.IsChecked==true;
+        _settings.HideSeekUntilHover=HideSeekUntilHoverCheck.IsChecked==true;
         _settings.MediaSeek=MediaSeekCheck.IsChecked==true;
         if (sender==UnifiedScaleCheck || sender==ScaleByDisplayCheck)
         {
@@ -67,26 +72,32 @@ public partial class MainWindow
     private void SyncScale()
     {
         _syncScale=true;
-        ScaleModes.Visibility=_settings.UnifiedScale ? Visibility.Collapsed : Visibility.Visible;
-        ((RadioButton)ScaleModes.Children[(int)_editing]).IsChecked=true;
-        ScaleSlider.Value=Math.Round(100*_settings.ScaleFor(_editing,_editDisplay));
-        ScaleResetBtn.Content=$"{ScaleSlider.Value:0}%";
-        _syncScale=false;
-    }
+        try
+        {
+            var unified=_settings.UnifiedScale;
+            ScaleTitle.SetBinding(TextBlock.TextProperty,new Binding(unified ? "ScaleLabel" : "MainScale"){Source=Loc.Instance});
+            TrayScaleSlider.IsEnabled=MiniScaleSlider.IsEnabled=TrayScaleResetBtn.IsEnabled=MiniScaleResetBtn.IsEnabled=!unified;
+            TrayScaleTitle.Opacity=MiniScaleTitle.Opacity=TrayScaleSlider.Opacity=MiniScaleSlider.Opacity=unified ? .55 : 1;
+            SyncValue(ScaleSlider,ScaleResetBtn,SurfaceMode.Main);
+            SyncValue(TrayScaleSlider,TrayScaleResetBtn,SurfaceMode.Tray);
+            SyncValue(MiniScaleSlider,MiniScaleResetBtn,SurfaceMode.Mini);
+        }
+        finally { _syncScale=false; }
 
-    private void ScaleSurfaceChanged(object sender,RoutedEventArgs e)
-    {
-        if (_syncScale || sender is not RadioButton { Tag:string tag } || !int.TryParse(tag,out int index)) return;
-        _editing=(SurfaceMode)index;
-        SyncScale();
+        void SyncValue(VolumeSlider slider,Button button,SurfaceMode surface)
+        {
+            slider.Value=Math.Round(100*_settings.ScaleFor(surface,_editDisplay));
+            button.Content=$"{slider.Value:0}%";
+        }
     }
 
     private void ScaleSlider_ValueChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_syncScale || _isUpdatingUi || !IsInitialized) return;
-        _settings.SetScale(_editing,_editDisplay,e.NewValue/100);
-        ScaleResetBtn.Content=$"{e.NewValue:0}%";
-        if (ScaleSlider.IsMouseCaptured) _pendingPopupScaleUpdate=true;
+        if (_syncScale || _isUpdatingUi || !IsInitialized || sender is not VolumeSlider slider) return;
+        var mode=slider==TrayScaleSlider ? SurfaceMode.Tray : slider==MiniScaleSlider ? SurfaceMode.Mini : SurfaceMode.Main;
+        _settings.SetScale(mode,_editDisplay,e.NewValue/100);
+        SyncScale();
+        if (slider.IsMouseCaptured) _pendingPopupScaleUpdate=true;
         else CommitScale();
     }
 
@@ -97,7 +108,7 @@ public partial class MainWindow
         {
             _manualHeightOverride=false;
             ApplyUiScale(_settings.ScaleFor(Mode,view.Key), IsVisible);
-            if (IsVisible) KeepOnMonitor(false);
+            if (IsVisible) KeepOnMonitor(_miniActive && ModePoint?.HasTile==true);
         }
         _trayFlyout?.RefreshIfVisible(TrayScale);
         ApplySettingsPopupScale();
@@ -107,13 +118,9 @@ public partial class MainWindow
 
     private void ScaleSlider_DragFinished(object? sender,EventArgs e) => CommitDeferredPopupScale();
     private void CommitDeferredPopupScale() { if (_pendingPopupScaleUpdate) CommitScale(); }
-    private void ScaleReset_Click(object sender,RoutedEventArgs e) => ScaleSlider.Value=100;
-
-    internal void ToggleTrayMini()
+    private void ScaleReset_Click(object sender,RoutedEventArgs e)
     {
-        _trayFlyout?.HideFlyout();
-        MiniToggle_Click(this,new RoutedEventArgs());
-        ShowMainWindow();
-        RestoreModePosition();
+        var slider=sender==TrayScaleResetBtn ? TrayScaleSlider : sender==MiniScaleResetBtn ? MiniScaleSlider : ScaleSlider;
+        slider.Value=100;
     }
 }

@@ -80,7 +80,6 @@ public sealed partial class AppSettings
     public string Language { get; set; } = "RU";
     public bool ReverseOrder { get; set; }
     public bool DeviceMenu { get; set; }
-    public bool ShowMiniButton { get; set; } = true;
     public bool MiniPlayer { get; set; }
     public double? MiniHeight { get; set; }
     public bool MediaCommands { get; set; } = true;
