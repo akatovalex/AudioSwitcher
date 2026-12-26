@@ -53,22 +53,54 @@ public partial class MediaStrip : UserControl
         AlignTransport();
     }
 
+    private bool _atEdge, _actionAvailable=true;
+    internal bool HasMedia=>_hasMedia;
+    internal bool IsMini=>_compact;
+    internal void SetEdge(bool edge)
+    {
+        if (_atEdge==edge) return;
+        _atEdge=edge;
+        if (_compact) AlignTransport();
+    }
+
+    internal void SetActionAvailable(bool available)
+    {
+        if (_actionAvailable==available) return;
+        _actionAvailable=available;
+        AlignTransport();
+    }
+
     internal void AlignTransport()
     {
-        double height=Surface.Height+(SeekSpace.Visibility==Visibility.Visible ? SeekSpace.Height : 0);
+        var s=_options;
+        if(s==null) return;
+        bool idle=_compact && !_hasMedia;
+        bool show=!idle || s.EmptyHeight==EmptyPlayer.Controls;
+        bool art=_hasMedia && _art;
+        bool seek=SeekSpace.Visibility==Visibility.Visible;
+        bool above=Grid.GetRow(Commands)==1;
+        double height=ViewPolicy.Height(_compact,_hasMedia,_atEdge,art,above,seek,s);
+        // Reserve space without creating a fake session or detaching the media observer.
+        Surface.Visibility=show ? Visibility.Visible : Visibility.Hidden;
+        Commands.IsEnabled=!idle;
         if (Height!=height)
         {
             Height=height;
             if (_card!=null) ContentHeight.InvalidatePath(this,_card);
         }
-        // Reserve only the upper part of the card for the loudness action.
-        // The timeline below it has the entire grid width, including both timecodes.
+        double size=_compact?s.CoverSize:40;
+        Artwork.Width=Artwork.Height=size;
+        Artwork.Margin=new Thickness(0,0,0,!_compact && seek ? SeekSpace.Height : 0);
+        double inset=art ? size+(_compact ? 8 : 7) : 0;
+        MediaRows.Margin=new Thickness(_compact?inset:0,0,0,0);
         if (_action==null) return;
         var margin=_actionMargin;
-        double reserved=_action.Visibility==Visibility.Collapsed ? 0 : _action.Width+margin.Left+margin.Right;
-        if (Surface.Margin.Right!=reserved) Surface.Margin=new Thickness(0,0,reserved,0);
+        bool hasAction=_actionAvailable && (!s.MediaCommands || show);
+        _action.Visibility=hasAction?Visibility.Visible:Visibility.Collapsed;
+        double reserved=hasAction?_action.Width+margin.Left+margin.Right:0;
+        Surface.Margin=new Thickness(_compact?0:inset,0,reserved,0);
         if (Visibility==Visibility.Visible)
-            margin.Top=Math.Max(0,(Surface.Height-_action.Height)/2);
+            margin.Top=Math.Max(0,(height-(seek?SeekSpace.Height:0)-_action.Height)/2);
         if (_action.Margin!=margin) _action.Margin=margin;
     }
 
@@ -121,7 +153,6 @@ public partial class MediaStrip : UserControl
     internal void Compact(bool enabled)
     {
         _compact=enabled;
-        Artwork.Margin=new Thickness(0,0,enabled ? 5 : 7,0);
         foreach (Button key in Commands.Children)
         {
             key.Width=(key==Toggle ? 36 : 32) - (enabled ? 6 : 0);
@@ -146,7 +177,6 @@ public partial class MediaStrip : UserControl
 
         bool centered=_compact && !_hasMedia;
         Surface.Height=above ? (_compact ? 48 : 52) : (_compact ? 34 : 42);
-        Artwork.Width=Artwork.Height=_compact && !above ? 32 : 40;
         ControlsRow.Height=new GridLength(above ? (_compact ? 29 : 33) : 0);
         Grid.SetRow(Commands,above ? 1 : 0);
         Grid.SetColumn(Commands,centered ? 0 : above ? 1 : 2);

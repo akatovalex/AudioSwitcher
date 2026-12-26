@@ -2,6 +2,7 @@ using AudioSwitch;
 using System.Text.Json;
 using System.Xml.Linq;
 
+if (args.FirstOrDefault()=="process") { Environment.ExitCode=ProcessSample.Run(args); return; }
 if (args.Contains("--bench")) { MeterBench.Run(); return; }
 int total = 0;
 void Check(bool ok, string name)
@@ -186,7 +187,7 @@ Check((string?)Find(main,"MasterSlider").Attribute("RailHeight")=="7" &&
 Check(Find(main,"MiniToggle").ElementsBeforeSelf().Last()==Find(main,"TabInput") &&
       Find(main,"MiniToggle").Parent!=Find(main,"PinButton").Parent, "Fourth main action");
 Check(Find(tray,"TrayMini").ElementsBeforeSelf().Last()==Find(tray,"NavMicrophones"), "Fourth tray action");
-Check(Find(main,"Pages").Elements().Count()==6 && Find(main,"PageButtons").Elements().Count()==6,"Settings pages");
+Check(Find(main,"Pages").Elements().Count()==8 && Find(main,"PageButtons").Elements().Count()==8,"Settings pages");
 Check(Find(main,"MiniMicButton").Attribute("Click")?.Value=="MiniDevices_Click","Mini microphone menu");
 Check(Find(strip,"SeekBar").Attribute("DragFinished")?.Value=="PositionFinished" &&
     Find(strip,"SeekBar").Attribute("RailHeight")?.Value=="2","Playback controls");
@@ -196,7 +197,7 @@ foreach(var doc in new[]{main,tray})
     Check(doc.Descendants().Count(node=>node.Name.LocalName=="SignalBar")==2,"App and hidden meters");
 var legacy=JsonSerializer.Deserialize<AppSettings>("""{"UiScale":1.45,"TrayQuickMenu":false,"ShowMiniButton":false,"LastTab":"Output","MediaArtwork":false}""")!;
 Check(!legacy.TrayQuickMenu && !legacy.MediaArtwork && legacy.LaunchOnLogin==null,"Explicit legacy options");
-Check(legacy.RememberTray && !legacy.HighlightActivity && legacy.SignalMeters && !legacy.MiniShowDeviceName && !legacy.MiniShowPercent &&
+Check(legacy.RememberTray && !legacy.HighlightActivity && legacy.SignalMeters && !legacy.MiniShowDeviceName && legacy.MiniPercent==PercentMode.Above &&
       legacy.MediaSeek && legacy.HideSeekUntilHover && !legacy.ReduceLoad && !legacy.ScaleByDisplay && legacy.UnifiedScale,"Missing preferences default");
 Check(legacy.TrayStart()=="Mixer" && legacy.LastTab=="Output","Independent tray tab");
 var custom=JsonSerializer.Deserialize<AppSettings>("""{"MediaSeek":false,"HighlightActivity":true,"HideSeekUntilHover":false,"ShowMiniButton":false}""")!;
@@ -209,7 +210,7 @@ Check(!strip.Descendants().Any(el=>el.Attribute(x+"Name")?.Value is "VolumeSpeak
 Check(Find(strip,"SeekBar").Attribute("Foreground")?.Value=="{DynamicResource SeekBrush}" &&
       Find(strip,"SeekBar").Attribute("MouseMove")?.Value=="PreviewPosition" &&
       Find(strip,"PreviewBadge").Parent!.Attribute("IsHitTestVisible")?.Value=="False","Time preview cannot intercept clicks");
-Check(Find(strip,"Artwork").Parent==Find(strip,"Commands").Parent && Find(strip,"Commands").Parent==Find(strip,"TitleClip").Parent &&
+Check(Find(strip,"Artwork").Parent==Find(strip,"LayoutRoot") && Find(strip,"Commands").Parent==Find(strip,"TitleClip").Parent &&
     Find(strip,"ArtistText").Parent==Find(strip,"TitleText").Parent,"Single transport line with shared caption");
 Check(Find(main,"MiniGlyph").Attribute("Stroke")!.Value.Contains("Foreground"),"Mini glyph follows button foreground");
 Check(Find(main,"MiniBack").Descendants().Single(e=>e.Name.LocalName=="Path").Attribute("Stroke")!.Value.Contains("Foreground"),"Mini exit follows button foreground");
@@ -219,7 +220,7 @@ Check(titleTrack.Parent==Find(strip,"TitleClip") && titleTrack.Parent!.Name.Loca
     Find(strip,"TitleLine").Parent==titleTrack && Find(strip,"TitleRepeat").Parent==titleTrack &&
     titleTrack.Descendants().Contains(Find(strip,"TitleOffset")), "Both title copies move together inside a stationary viewport");
 Check(Find(strip,"Artwork").Attribute("ToolTip")!.Value.Contains("TitleClip"),"Title on cover");
-Check(Find(main,"MiniOptions").Elements().Count(e=>e.Name.LocalName=="CheckBox")==4 &&
+Check(Find(main,"MiniOptions").Elements().Count(e=>e.Name.LocalName=="CheckBox")==3 &&
     Find(main,"MiniOptions").Descendants().Contains(Find(main,"MiniSignalMeterCheck")) &&
     Find(main,"StandardOptions").Descendants().Contains(Find(main,"StandardTitleAboveCheck")) &&
     Find(main,"TransportOptions").Descendants().Contains(Find(main,"ScrollMediaTitleCheck")),"Grouped playback options");
@@ -271,15 +272,79 @@ var startup= startupSource[startupSource.IndexOf("internal static void Initializ
 Check(startup.Contains("LaunchOnLogin.HasValue") && startup.Contains("IsEnabled()") && !startup.Contains("SetEnabled(") &&
     !startup.Contains("SetValue(") && !startup.Contains("DeleteValue("),"Startup migration never edits the registration");
 var retired=JsonSerializer.Deserialize<AppSettings>("""{"MiniVolume":true,"MediaSeek":false}""")!;
-Check(!retired.MediaSeek && !retired.MiniShowDeviceName && !retired.MiniShowPercent && !JsonSerializer.Serialize(retired).Contains("MiniVolume"),"Upgrade from 1.2.9");
+Check(!retired.MediaSeek && !retired.MiniShowDeviceName && retired.MiniPercent==PercentMode.Above && !JsonSerializer.Serialize(retired).Contains("MiniVolume"),"Upgrade from 1.2.9");
 foreach (bool name in new[]{false,true})
 foreach (bool percent in new[]{false,true})
 {
-    var preferred=new AppSettings{MiniShowDeviceName=name,MiniShowPercent=percent};
+    var preferred=JsonSerializer.Deserialize<AppSettings>("{\"MiniShowPercent\":"+percent.ToString().ToLowerInvariant()+",\"MiniShowDeviceName\":"+name.ToString().ToLowerInvariant()+"}")!;
+    preferred.NormalizeView();
+    Check(!JsonSerializer.Serialize(preferred).Contains("MiniShowPercent"),"Legacy flag is read-only");
     var prefs=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(preferred))!;
-    Check(OutputLabels.For(true,prefs)==new OutputLabels(name,name && percent,!name && percent),"Independent mini labels");
-    Check(OutputLabels.For(false,prefs)==new OutputLabels(true,true,false),"Full view keeps both output labels");
+    Check(OutputLabels.For(SurfaceMode.Mini,prefs)==new OutputLabels(name,name && percent,!name && percent),"Independent mini labels");
+    Check(OutputLabels.For(SurfaceMode.Main,prefs)==new OutputLabels(true,true,false),"Full view keeps both output labels");
 }
+Check(AppSettings.ResolveLanguage(null,"ru")=="RU" && AppSettings.ResolveLanguage(null,"it")=="EN" &&
+    AppSettings.ResolveLanguage("RU","en")=="RU" && AppSettings.ResolveLanguage("EN","ru")=="EN","Locale fallback");
+Check(fresh.CoverSize==60 && !fresh.GeometryLocked && !fresh.FollowContent && !fresh.CapSize &&
+    fresh.MainTabs==TabView.Both && fresh.TrayTabs==TabView.Both && fresh.Alignment==ContentDock.Auto &&
+    fresh.EmptyHeight==EmptyPlayer.Auto,"1.3.2 defaults");
+var bad=JsonSerializer.Deserialize<AppSettings>("""{"MainGlass":null,"MiniGlass":{"Opacity":-1,"Blur":200},"CoverSize":950,"MainPercent":61,"Sizing":82}""")!;
+bad.NormalizeView();
+Check(bad.MainGlass.Opacity==70 && bad.MiniGlass.Opacity==25 && bad.MiniGlass.Blur==100 &&
+    bad.CoverSize==72 && bad.MainPercent==PercentMode.Above && !bad.FollowContent,"Bound invalid options");
+foreach(var mode in Enum.GetValues<SurfaceMode>())
+{
+    var g=fresh.Glass(mode);
+    Check(!g.Enabled && g.Opacity==70 && g.Blur==30 && fresh.Percent(mode)==PercentMode.Above,"Surface defaults");
+}
+foreach(var modeA in Enum.GetValues<PercentMode>())
+foreach(var modeB in Enum.GetValues<PercentMode>())
+foreach(var modeC in Enum.GetValues<PercentMode>())
+{
+    var f=new AppSettings{MainPercent=modeA,TrayPercent=modeB,MiniPercent=modeC};
+    var back=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(f))!;
+    foreach(var m in Enum.GetValues<SurfaceMode>())
+    {
+        var label=OutputLabels.For(m,back);
+        var v=m==SurfaceMode.Main?modeA:m==SurfaceMode.Tray?modeB:modeC;
+        Check(label.HeaderPercent==(v==PercentMode.Above) && label.InlinePercent==(v==PercentMode.Right),"Exclusive percentages");
+    }
+}
+foreach(var heightMode in Enum.GetValues<EmptyPlayer>())
+foreach(bool edge in new[]{true,false})
+foreach(bool seek in new[]{true,false})
+foreach(bool cover in new[]{true,false})
+foreach(bool above in new[]{true,false})
+{
+    var f=new AppSettings{EmptyHeight=heightMode,MediaArtwork=cover,MiniTitleAbove=above,MediaSeek=seek};
+    bool fixedHeight=heightMode is EmptyPlayer.Fixed or EmptyPlayer.Controls || (heightMode==EmptyPlayer.Auto && edge);
+    double empty=ViewPolicy.Height(true,false,edge,false,false,false,f);
+    double active=ViewPolicy.Height(true,true,edge,cover,above,seek,f);
+    Check(active>0 && (fixedHeight ? active==empty : empty==0),"Idle height policy");
+    if(fixedHeight) Check(empty==ViewPolicy.Height(true,true,edge,cover,false,false,f),"No jump when metadata arrives");
+}
+foreach(var dpi in new[]{1d,1.25,1.5,2})
+{
+    Check(ViewPolicy.NearEdge(100,880-(int)(dpi*8),300,120,1080,1000,dpi),"Bottom edge by effective DPI");
+    Check(!ViewPolicy.NearEdge(100,800,300,120,1080,1000,dpi),"Floating player");
+}
+Check(ViewPolicy.Dock(ContentDock.Auto,true)==ContentDock.Bottom && ViewPolicy.Dock(ContentDock.Auto,false)==ContentDock.Top,"Automatic alignment");
+Check(ViewPolicy.CompactTabs(TabView.Auto,120,140,false) && ViewPolicy.CompactTabs(TabView.Auto,143,140,true)
+    && !ViewPolicy.CompactTabs(TabView.Auto,152,140,true),"Tab hysteresis");
+foreach(bool limit in new[]{true,false})
+foreach(var sizing in Enum.GetValues<WindowSizing>())
+{
+    var f=new AppSettings{Sizing=sizing,GeometryLocked=true,LimitGrowth=limit};
+    Check(!f.FollowContent && !f.CapSize,"Lock takes priority");
+    f.GeometryLocked=false;
+    Check(f.CapSize==(limit || sizing==WindowSizing.Content) && f.LimitGrowth==limit,"Restore free-size preference");
+}
+var upgrade=JsonSerializer.Deserialize<AppSettings>("""{"MiniPercent":1,"MiniShowPercent":false,"MiniShowDeviceName":true,"AlwaysOnTop":true,"Language":"RU"}""")!;
+upgrade.NormalizeView();
+Check(upgrade.MiniPercent==PercentMode.Right && upgrade.AlwaysOnTop && upgrade.Language=="RU","Canonical setting wins");
+foreach(var xmlDoc in new[]{main,tray})
+    Check(xmlDoc.Descendants().Count(n=>n.Attribute("Visibility")?.Value.Contains("Percentage.Right")==true)==3 &&
+        xmlDoc.Descendants().Count(n=>n.Attribute("Visibility")?.Value.Contains("Percentage.Above")==true)==3,"App, hidden and mic percentages");
 foreach(var name in new[]{"ScaleSlider","TrayScaleSlider","MiniScaleSlider"})
     Check(Find(main,name).Attribute("ValueChanged")?.Value=="ScaleSlider_ValueChanged","All scale controls");
 Check(!SignalMath.Distinct((0,93,213),(56,189,248)) && !SignalMath.Distinct((244,20,50),(200,30,0)) &&

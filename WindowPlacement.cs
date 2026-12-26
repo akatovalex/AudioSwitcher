@@ -39,6 +39,7 @@ public partial class MainWindow
         }
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r)) return;
+        RememberSize();
         var d=DisplayInfo.For(this);
         var point=new SavedDisplay { Id=d.Id, X=SavedDisplay.Ratio(r.Left,d.Left,d.Width-(r.Right-r.Left)),
             Y=SavedDisplay.Ratio(r.Top,d.Top,d.Height-(r.Bottom-r.Top)) };
@@ -72,14 +73,22 @@ public partial class MainWindow
         {
             _restoreQueued = false;
             if (version!=_placementVersion || !IsVisible || WindowState != WindowState.Normal || _nativeMove) return;
-            if (_miniActive && ModePoint?.HasTile==true) _externalPlacement=true;
+            if (!Following && _miniActive && ModePoint?.HasTile==true) _externalPlacement=true;
             ApplyDisplayScale(ModeDisplay());
             FitContent();
             KeepOnMonitor(true);
+            RefreshEdge();
+            QueueAdapt();
             // A cross-DPI move can change the frame size after WM_DPICHANGED.
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
             {
-                if (version==_placementVersion && IsVisible && !_nativeMove && !_restoreQueued) KeepOnMonitor(true);
+                if (version==_placementVersion && IsVisible && !_nativeMove && !_restoreQueued)
+                {
+                    KeepOnMonitor(true);
+                    _geometryActive=true;
+                    RefreshEdge();
+                    QueueAdapt();
+                }
             });
         });
     }
@@ -94,6 +103,7 @@ public partial class MainWindow
 
     private void ApplyDisplayScale(DisplayInfo d)
     {
+        if(FixedBounds) return;
         double scale=_settings.ScaleFor(Mode,d.Key);
         if (Math.Abs(scale-_uiScale)>.001)
             ApplyUiScale(scale,false);
@@ -112,7 +122,7 @@ public partial class MainWindow
         int w = Math.Min(width,d.Width), h = Math.Min(height,d.Height);
         if (restore && ModePoint is { } point)
         {
-            if (_miniActive && point.HasTile)
+            if (!Following && !Locked && _miniActive && point.HasTile)
             {
                 var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(this);
                 w=SavedDisplay.Extent(point.TileWidth,d.Width,(int)Math.Ceiling(MinWidth*dpi.DpiScaleX));
@@ -167,6 +177,8 @@ public partial class MainWindow
                     if (moveVersion!=_placementVersion || _isExplicitExit || !IsVisible || _nativeMove) return;
                     ApplyDisplayScale(DisplayInfo.For(this));
                     KeepOnMonitor(false);
+                    RefreshEdge();
+                    QueueFit();
                     SaveWindowPosition();
                     SettingsStore.Save(_settings);
                 });
@@ -174,16 +186,16 @@ public partial class MainWindow
             case 0x001A when wParam == 0x2f: // SPI_SETWORKAREA
             case 0x007E: // WM_DISPLAYCHANGE
                 DisplayInfo.Clear();
-                if (IsVisible) RestoreModePosition();
+                if (Locked) RecoverMonitor(); else if (IsVisible) RestoreModePosition();
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded,RefreshTrayDisplay);
                 break;
-            case 0x0003 when !_nativeMove && IsVisible && IsLoaded && !_restoreQueued && _settings.ScaleByDisplay:
+            case 0x0003 when !_nativeMove && IsVisible && IsLoaded && !_restoreQueued && (_settings.ScaleByDisplay || _miniActive):
                 if (!_monitorUpdatePending)
                 {
                     _monitorUpdatePending=true;
                     Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
                         _monitorUpdatePending=false;
-                        if (!_nativeMove && IsVisible && !_restoreQueued) ApplyDisplayScale(DisplayInfo.For(this));
+                        if (!_nativeMove && IsVisible && !_restoreQueued) { ApplyDisplayScale(DisplayInfo.For(this)); RefreshEdge(); }
                     });
                 }
                 break;

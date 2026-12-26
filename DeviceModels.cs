@@ -77,7 +77,7 @@ public sealed partial class AppSettings
     public double UiScale { get; set; } = 1.0;
     public string Theme { get; set; } = "Auto";
     public string IconStyle { get; set; } = "Ring";
-    public string Language { get; set; } = "RU";
+    public string Language { get; set; } = "Auto";
     public bool ReverseOrder { get; set; }
     public bool DeviceMenu { get; set; }
     public bool MiniPlayer { get; set; }

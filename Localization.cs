@@ -2,7 +2,7 @@ using System.ComponentModel;
 
 namespace AudioSwitch;
 
-public sealed class Loc : INotifyPropertyChanged
+public sealed partial class Loc : INotifyPropertyChanged
 {
     public static Loc Instance { get; } = new();
 
@@ -16,7 +16,7 @@ public sealed class Loc : INotifyPropertyChanged
 
     public void SetLanguage(string? lang)
     {
-        bool nextEn = string.Equals(lang, "EN", StringComparison.OrdinalIgnoreCase);
+        bool nextEn = AppSettings.ResolveLanguage(lang,System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName)=="EN";
         if (_isEn == nextEn)
             return;
 

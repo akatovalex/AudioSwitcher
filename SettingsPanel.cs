@@ -32,7 +32,6 @@ public partial class MainWindow
         HighlightActivityCheck.IsChecked=_settings.HighlightActivity;
         ReduceLoadCheck.IsChecked=_settings.ReduceLoad;
         MiniShowDeviceNameCheck.IsChecked=_settings.MiniShowDeviceName;
-        MiniShowPercentCheck.IsChecked=_settings.MiniShowPercent;
         MiniSignalMeterCheck.IsChecked=_settings.MiniSignalMeter;
         MiniTitleAboveCheck.IsChecked=_settings.MiniTitleAbove;
         StandardTitleAboveCheck.IsChecked=_settings.StandardTitleAbove;
@@ -54,7 +53,6 @@ public partial class MainWindow
         _settings.SignalMeters=SignalMetersCheck.IsChecked==true;
         _settings.ReduceLoad=ReduceLoadCheck.IsChecked==true;
         _settings.MiniShowDeviceName=MiniShowDeviceNameCheck.IsChecked==true;
-        _settings.MiniShowPercent=MiniShowPercentCheck.IsChecked==true;
         _settings.MiniSignalMeter=MiniSignalMeterCheck.IsChecked==true;
         _settings.MiniTitleAbove=MiniTitleAboveCheck.IsChecked==true;
         _settings.StandardTitleAbove=StandardTitleAboveCheck.IsChecked==true;
@@ -69,6 +67,7 @@ public partial class MainWindow
         else
         {
             ApplyNewSettings();
+            if(sender==ReduceLoadCheck) BuildOptionPages();
             UpdateMainTimers();
             if (!_settings.NeedPeaks) _audioManager?.ReleaseMeterCache();
             if (IsVisible && WindowState!=WindowState.Minimized) RefreshCurrentView();
@@ -91,6 +90,8 @@ public partial class MainWindow
             SyncValue(MiniScaleSlider,MiniScaleResetBtn,SurfaceMode.Mini);
         }
         finally { _syncScale=false; }
+        ScaleSlider.IsEnabled=ScaleResetBtn.IsEnabled=UnifiedScaleCheck.IsEnabled=ScaleByDisplayCheck.IsEnabled=!Locked;
+        if(Locked) TrayScaleSlider.IsEnabled=MiniScaleSlider.IsEnabled=TrayScaleResetBtn.IsEnabled=MiniScaleResetBtn.IsEnabled=false;
 
         void SyncValue(VolumeSlider slider,Button button,SurfaceMode surface)
         {
@@ -102,6 +103,7 @@ public partial class MainWindow
     private void ScaleSlider_ValueChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
     {
         if (_syncScale || _isUpdatingUi || !IsInitialized || sender is not VolumeSlider slider) return;
+        if(Locked){SyncScale(); return;}
         var mode=slider==TrayScaleSlider ? SurfaceMode.Tray : slider==MiniScaleSlider ? SurfaceMode.Mini : SurfaceMode.Main;
         _settings.SetScale(mode,_editDisplay,e.NewValue/100);
         SyncScale();
@@ -111,6 +113,7 @@ public partial class MainWindow
 
     private void CommitScale()
     {
+        if(Locked) { _pendingPopupScaleUpdate=false; SyncScale(); return; }
         var view=IsVisible ? DisplayInfo.For(this) : ModeDisplay();
         if (_settings.ScaleFor(Mode,view.Key)!=_uiScale)
         {

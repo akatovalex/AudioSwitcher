@@ -75,6 +75,13 @@ public partial class MediaStrip
     {
         bool enabled=_connected && _hasMedia && IsVisible && !_suspended && _options?.ScrollMediaTitle==true;
         double distance=TitleMotion.Distance(enabled,TitleLine.ActualWidth,TitleClip.ActualWidth);
+        // Move a small, antialiased surface at fractional coordinates instead of
+        // asking the text rasterizer to round glyph positions on every frame.
+        bool cache=distance is >0 and <=960 && _options?.ReduceLoad==false &&
+            (RenderCapability.Tier>>16)>=2;
+        if(cache && TitleTrack.CacheMode==null)
+            TitleTrack.CacheMode=new BitmapCache(2) { EnableClearType=false, SnapsToDevicePixels=false };
+        else if(!cache && TitleTrack.CacheMode!=null) TitleTrack.CacheMode=null;
         // Reapplying settings or measuring the same track must not reset its phase.
         if (distance==_scrollDistance && (!restart || distance==0)) return;
         _scrollDistance=distance;

@@ -1,0 +1,120 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using AudioSwitch;
+
+// Opt-in lab. The real application never runs this code or starts a sampler.
+internal static class WindowsLab
+{
+    [DllImport("user32.dll")] private static extern uint GetGuiResources(nint process,uint flags);
+
+    public static void Run(bool soak)
+    {
+        CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
+        var folder=Path.GetFullPath("artifacts");
+        Directory.CreateDirectory(folder);
+        var report=Path.Combine(folder,"windows-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".csv");
+        using var log=new StreamWriter(report){AutoFlush=true};
+        log.WriteLine("case,seconds,cpu_mean_pct,cpu_peak_pct,working_set_mb,peak_sample_mb,gdi_start,gdi_end,user_start,user_end,max_tick_late_ms,blur");
+        using var process=Process.GetCurrentProcess();
+        var settings=new AppSettings { MediaSeek=true,HideSeekUntilHover=false };
+        var source=new MainWindow(settings);
+        var strip=source.MediaButtons;
+        strip.Suspend(true);
+        var root=(FrameworkElement)source.Content;
+        source.Content=null;
+        root.IsHitTestVisible=false;
+        var window=new Window { Title="AudioSwitch | Windows lab", Width=400,Height=400,
+            Content=root, WindowStartupLocation=WindowStartupLocation.CenterScreen, TaskbarItemInfo=new TaskbarItemInfo() };
+        var frames=Enumerable.Range(0,11).Select(i=>AppIcons.Image(IconKind.Ring,Colors.White,32,i*10,i==0,i%2==0)).ToArray();
+        window.Icon=frames[7];
+        bool quit=false;
+        window.Closed+=(_,_)=>quit=true;
+        GlassEffect? glass=null;
+        var interval=TimeSpan.FromMilliseconds(150);
+        void Series(string name,int ticks,Action<int>? step=null)
+        {
+            if(quit) return;
+            Console.WriteLine("Measuring "+name);
+            var loop=new DispatcherFrame();
+            var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=interval};
+            int i=0;
+            uint gdi=GetGuiResources(process.Handle,0), user=GetGuiResources(process.Handle,1);
+            process.Refresh();
+            long peakRam=process.WorkingSet64;
+            var cpu0=process.TotalProcessorTime;
+            var previousCpu=cpu0;
+            var watch=Stopwatch.StartNew();
+            double last=0,peak=0,stutter=0;
+            timer.Tick+=(_,_)=>{
+                if(quit){loop.Continue=false;return;}
+                double now=watch.Elapsed.TotalSeconds;
+                process.Refresh();
+                var cpu=process.TotalProcessorTime;
+                peak=Math.Max(peak,100*(cpu-previousCpu).TotalSeconds/((now-last)*Environment.ProcessorCount));
+                peakRam=Math.Max(peakRam,process.WorkingSet64);
+                stutter=Math.Max(stutter,1000*(now-last-interval.TotalSeconds));
+                previousCpu=cpu;
+                last=now;
+                step?.Invoke(i);
+                if(++i>=ticks)loop.Continue=false;
+            };
+            timer.Start();
+            try{ Dispatcher.PushFrame(loop); }
+            finally{ timer.Stop(); }
+            double seconds=watch.Elapsed.TotalSeconds;
+            process.Refresh();
+            double mean=100*(process.TotalProcessorTime-cpu0).TotalSeconds/(seconds*Environment.ProcessorCount);
+            log.WriteLine($"{name},{seconds:F2},{mean:F3},{peak:F3},{process.WorkingSet64/1048576d:F2},{peakRam/1048576d:F2},{gdi},{GetGuiResources(process.Handle,0)},{user},{GetGuiResources(process.Handle,1)},{stutter:F2},{glass?.NativeBlur==true}");
+        }
+        try
+        {
+            window.Show();
+            Series("warmup",10);
+            window.Hide();
+            Series("hidden-view",30);
+            if(quit)return;
+            window.Show();
+            Series("main",40);
+            settings.MiniPlayer=true;
+            source.ApplyNewSettings();
+            window.Width=272;window.Height=224;
+            Series("mini-idle",32);
+            strip.Display("A long demonstration title for the audio panel","Demo",true,null,true);
+            strip.ShowTimeline(true,true);
+            strip.PositionText.Text="0:30";strip.DurationText.Text="4:00";
+            Series("mini-media",40,i=>strip.SeekBar.Value=i*20);
+            Series("static-taskbar",40);
+            Series("main-icon-6.7Hz",60,i=>window.Icon=frames[i%11]);
+            if(quit)return;
+            window.Icon=frames[7];
+            Series("overlay-6.7Hz",60,i=>window.TaskbarItemInfo.Overlay=frames[i%11]);
+            window.TaskbarItemInfo.Overlay=null;
+            Series("icons-restored",32);
+            foreach(var mode in new[]{"glass-off","transparent","system-blur","reduced"})
+            {
+                var opt=new GlassOptions{Enabled=mode!="glass-off",Blur=mode=="transparent"?0:30};
+                GlassEffect.Update(ref glass,window,source.MainCardBorder,opt,mode=="reduced",false);
+                Series(mode,40,i=>{if(i%8==0)glass?.Hold(i%16==0);});
+                if(quit)return;
+            }
+            glass?.Dispose();glass=null;
+            Series("show-hide",60,i=>{if(i%2==0)window.Hide();else window.Show();});
+            Series("settled",32);
+            if(soak)for(int i=1;i<=60 && !quit;i++) Series("soak-"+i,200);
+        }
+        finally
+        {
+            glass?.Dispose();
+            source.Media.Dispose();
+            if(!quit)window.Close();
+            Console.WriteLine(report);
+        }
+    }
+}

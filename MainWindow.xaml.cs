@@ -83,6 +83,8 @@ public partial class MainWindow : Window
         _settings = settings;
         _isUpdatingUi = true;
         InitializeComponent();
+        _tabs=new TabLayout(NavHost,TabMixer,TabOutput,TabInput,MiniToggle);
+        SetupMenus(this);
         var version = typeof(MainWindow).Assembly.GetName().Version;
         AppVersionText.Text = version is null
             ? "AudioSwitch"
@@ -108,6 +110,7 @@ public partial class MainWindow : Window
         _popupScale = SettingsPopup.PlacementTarget is not null && SettingsPopup.PlacementTarget != TopBarBorder ? TrayScale : _uiScale;
         SettingsPopupScaleTransform.ScaleX = _popupScale;
         SettingsPopupScaleTransform.ScaleY = _popupScale;
+        ApplyLock();
         _isUpdatingUi = false;
 
         _mixerTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(850) };
@@ -220,6 +223,7 @@ public partial class MainWindow : Window
 
         Topmost = _settings.AlwaysOnTop;
         Activate();
+        ApplyGlass();
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
             SetForegroundWindow(hwnd);
@@ -267,7 +271,7 @@ public partial class MainWindow : Window
 
         CloseQuickMenu();
         Media.Dispose();
-        _windowIconCache.Clear();
+        _glass?.Dispose();
         _mixerTimer.Stop();
         _meterTimer.Stop();
         _audioChangeDebounceTimer.Stop();
@@ -355,7 +359,7 @@ public partial class MainWindow : Window
     private void OnExplorerRestarted()
     {
         if (_isExplicitExit) return;
-        _windowIconState = null;
+        RefreshStaticIcon();
         _taskbarInk = null;
         _invalidateDevices = true;
         ScheduleSystemAudioRefresh();
@@ -425,9 +429,9 @@ public partial class MainWindow : Window
         UpdateTrayVisualsFromCached();
     }
 
-    private (IconKind Kind, int Volume, bool Mute, bool Mic, Color Accent, Color Dot, Color Ink)? _windowIconState;
     private Color? _taskbarInk;
-    private readonly Dictionary<(IconKind Kind, int Volume, bool Mute, bool Mic, Color Accent, Color Dot, Color Ink), ImageSource> _windowIconCache = new();
+    private void RefreshStaticIcon()=>Icon=AppIcons.Image(SelectedIcon,TrayIconHost.ResolveTaskbarOutlineColor());
+
     private IconKind SelectedIcon => IconPixels.Parse(_settings.IconStyle);
 
     private void UpdateTrayVisualsFromCached()
@@ -447,30 +451,15 @@ public partial class MainWindow : Window
         var kind = SelectedIcon;
         Color accent = IconAssets.GetAccentColor(), dot = IconAssets.GetMicColor();
         Color ink = _taskbarInk ??= TrayIconHost.ResolveTaskbarOutlineColor();
-        bool silent = _masterMuted || _masterPercent <= 0;
-        var state = (kind, IconPixels.TaskbarVolume(_masterPercent, silent), silent, showMicDot,
-            Accent: accent, Dot: showMicDot ? dot : Colors.Transparent, Ink: ink);
-        if (_windowIconState != state)
-        {
-            if (!_windowIconCache.TryGetValue(state, out var image))
-            {
-                image = AppIcons.Image(kind, state.Ink, 32, state.Item2, silent, showMicDot);
-                if (_windowIconCache.Count >= 48) _windowIconCache.Clear();
-                _windowIconCache.Add(state, image);
-            }
-            // The shell can cache a pinned shortcut. Refresh the running HWND too.
-            Icon = image;
-            _windowIconState = state;
-        }
         _trayIconHost.UpdateState(
             kind,
             tooltip,
             _masterPercent,
             _masterMuted,
-            state.Accent,
+            accent,
             showMicDot,
             dot,
-            state.Ink);
+            ink);
     }
 
     #endregion
@@ -491,6 +480,8 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => { if (!_isExplicitExit) MiniToggle_Click(this, new RoutedEventArgs()); });
             return IntPtr.Zero;
         }
+        if (FixedBounds && msg==0x0112 && (wParam.ToInt64() & 0xfff0) is 0xf000 or 0xf010 or 0xf030)
+        { handled=true; return IntPtr.Zero; }
         PlacementMessage(msg,wParam);
         const int WM_GETMINMAXINFO = 0x0024;
         if (msg != WM_GETMINMAXINFO || lParam == IntPtr.Zero) return IntPtr.Zero;
@@ -500,6 +491,14 @@ public partial class MainWindow : Window
         var bounds = Marshal.PtrToStructure<MINMAXINFO>(lParam);
         bounds.MaxPosition = new POINT { X = info.rcWork.Left - info.rcMonitor.Left, Y = info.rcWork.Top - info.rcMonitor.Top };
         bounds.MaxSize = new POINT { X = info.rcWork.Right - info.rcWork.Left, Y = info.rcWork.Bottom - info.rcWork.Top };
+        if(FixedBounds && WindowState==WindowState.Normal && GetWindowRect(hwnd,out var pinned))
+            bounds.MinTrackSize=bounds.MaxTrackSize=new POINT{X=pinned.Right-pinned.Left,Y=pinned.Bottom-pinned.Top};
+        else if (_settings.CapSize && _naturalHeight>0 && WindowState==WindowState.Normal)
+        {
+            var dpi=VisualTreeHelper.GetDpi(this);
+            bounds.MaxTrackSize=new POINT{X=(int)Math.Ceiling(PreferredWidth*dpi.DpiScaleX),
+                Y=(int)Math.Ceiling(Math.Max(MinHeight,_naturalHeight)*dpi.DpiScaleY)};
+        }
         Marshal.StructureToPtr(bounds, lParam, false);
         // Preserve WPF's own minimum tracking constraints.
         return IntPtr.Zero;
@@ -513,7 +512,8 @@ public partial class MainWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        MatchWindowBackground();
+        if (_glass?.NativeBlur!=true) MatchWindowBackground();
+        ApplyGlass();
         DisplayInfo.Round(this);
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
             PresentationSource.FromVisual(this) is HwndSource source && !_snapInstalled)
@@ -523,8 +523,10 @@ public partial class MainWindow : Window
             _snapInstalled = true;
         }
         ApplyUiScale(_uiScale, clampToMonitor: true);
+        RestoreSize();
         RestoreModePosition();
-        if (_miniActive ? _settings.MiniMaximized : _settings.NormalMaximized)
+        QueueAdapt();
+        if (!Locked && !Following && (_miniActive ? _settings.MiniMaximized : _settings.NormalMaximized))
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
             {
                 if ((_miniActive ? _settings.MiniMaximized : _settings.NormalMaximized) && IsVisible && WindowState == WindowState.Normal)
@@ -537,6 +539,8 @@ public partial class MainWindow : Window
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         if (_isExplicitExit) return;
+        QueueAdapt();
+        ApplyGlass();
         if (MaximizeGlyph != null)
             MaximizeGlyph.Data = Geometry.Parse(WindowState == WindowState.Maximized ? "M1,3H8V10H1Z M3,3V1H10V8H8" : "M1,1H10V10H1Z");
         UpdateMainTimers();
@@ -583,6 +587,8 @@ public partial class MainWindow : Window
         MasterMeterTransform.ScaleX = 0;
         MainMicMeterTransform.ScaleX = 0;
 
+        _glass?.Dispose();
+        _glass=null;
         Hide();
 
         _appSessions.Clear();
@@ -718,6 +724,7 @@ public partial class MainWindow : Window
 
     private void UpdateMinimumHeight(double scale)
     {
+        if(FixedBounds) { QueueAdapt(); return; }
         double minimum=ContentMinimumHeight(scale);
         if (Math.Abs(MinHeight-minimum)<.01) return;
         bool previous=_applyingScale;
@@ -728,6 +735,7 @@ public partial class MainWindow : Window
 
     private void ApplyUiScale(double scale, bool clampToMonitor)
     {
+        if(FixedBounds) { QueueAdapt(); return; }
         _tabBottom = null;
         scale = Math.Clamp(Math.Round(scale, 2), MinUiScale, MaxUiScale);
         _uiScale = scale;
@@ -754,7 +762,7 @@ public partial class MainWindow : Window
         {
             MinWidth = targetWidth;
             MinHeight = targetMinHeight;
-            if (WindowState == WindowState.Normal && !_externalPlacement)
+            if (WindowState == WindowState.Normal && (Following || (!_externalPlacement && !_manualHeightOverride)))
                 Width = targetWidth;
         }
         finally { _applyingScale = false; }
@@ -763,6 +771,7 @@ public partial class MainWindow : Window
             return;
 
         FitContent();
+        QueueAdapt();
 
         if (clampToMonitor && WindowState == WindowState.Normal && !_externalPlacement)
         {
@@ -862,7 +871,8 @@ public partial class MainWindow : Window
         ThemeLightBtn.IsChecked = _settings.Theme == "Light";
         ThemeViceBtn.IsChecked = _settings.Theme == "ViceCity";
 
-        LangRuBtn.IsChecked = !string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
+        LangAutoBtn.IsChecked=_settings.Language=="Auto";
+        LangRuBtn.IsChecked=_settings.Language=="RU";
         LangEnBtn.IsChecked = string.Equals(_settings.Language, "EN", StringComparison.OrdinalIgnoreCase);
 
         ReverseOrderCheck.IsChecked = _settings.ReverseOrder;
@@ -873,6 +883,7 @@ public partial class MainWindow : Window
 
         SyncFeatures();
         ApplyNewSettings();
+        BuildOptionPages();
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTrayOnClose;
         AutostartCheck.IsEnabled = StartupManager.CanRegister;
         AutostartCheck.ToolTip = StartupManager.BlockedByWindows() ?
@@ -900,6 +911,7 @@ public partial class MainWindow : Window
         if (_isUpdatingUi || sender is not RadioButton { Tag: string key } option) return;
         _settings.IconStyle = IconPixels.Parse(key).ToString();
         ShowIconLabel(option);
+        RefreshStaticIcon();
         UpdateTrayVisualsFromCached();
         SettingsStore.Save(_settings);
     }
@@ -913,10 +925,10 @@ public partial class MainWindow : Window
 
     private void OnThemeChanged()
     {
-        MatchWindowBackground();
+        if (_glass?.NativeBlur!=true) MatchWindowBackground();
         ApplyNewSettings();
         _taskbarInk = null;
-        _windowIconCache.Clear();
+        RefreshStaticIcon();
         if (SettingsPopup.IsOpen) SyncIconChoices();
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
@@ -933,6 +945,8 @@ public partial class MainWindow : Window
     {
         if (_isExplicitExit) return;
         RefreshJumpList();
+        BuildOptionPages();
+        _tabs?.Set(_settings.MainTabs);
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
         for (int i = 0; i < _hiddenAppSessions.Count; i++)
@@ -949,7 +963,7 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded || _miniActive || _isUpdatingUi) return;
 
-        _manualHeightOverride = false;
+        if(Following) _manualHeightOverride = false;
 
         // Capture the actual on-screen bottom, even for a window initially centered by Windows.
         _tabBottom = null;
@@ -1038,7 +1052,8 @@ public partial class MainWindow : Window
     // Merge requests and always measure whichever tab is current when it finishes.
     private void QueueFit()
     {
-        if (_nativeMove || _fitQueued || !IsVisible || _manualHeightOverride || _externalPlacement || WindowState != WindowState.Normal) return;
+        QueueAdapt();
+        if (_nativeMove || _fitQueued || !IsVisible || IgnoreAutoFit || WindowState != WindowState.Normal) return;
         _fitQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
         {
@@ -1059,10 +1074,10 @@ public partial class MainWindow : Window
 
     private void FitContent()
     {
-        if (_nativeMove || _manualHeightOverride || _externalPlacement || !IsLoaded || !IsVisible || WindowState != WindowState.Normal) return;
+        if (_nativeMove || IgnoreAutoFit || !IsLoaded || !IsVisible || WindowState != WindowState.Normal) return;
         var work = GetCurrentMonitorWorkAreaDip();
         double target = MeasureTabHeight(work.Height - 8);
-        if (_miniActive && LayoutOrder.ValidMiniHeight(_settings.MiniHeight) is double miniHeight)
+        if (_miniActive && !Following && !_settings.LimitGrowth && LayoutOrder.ValidMiniHeight(_settings.MiniHeight) is double miniHeight)
             target = Math.Max(target, miniHeight * _uiScale);
         // Keep height and position on the same pixel grid at 125% and 150% DPI.
         if (_settings.ReverseOrder && _tabBottom.HasValue)
@@ -1083,6 +1098,7 @@ public partial class MainWindow : Window
 
     private void ApplyWindowPlacement(double top, double height)
     {
+        if(FixedBounds) return;
         if (double.IsFinite(Top) && Math.Abs(Top - top) <= .01 && Math.Abs(Height - height) <= .01) return;
         _fittingWindow = true;
         try
@@ -1295,11 +1311,13 @@ public partial class MainWindow : Window
         UpdateSettingsPopupOffset();
         SettingsScroll.ScrollToTop();
         SettingsPopup.IsOpen = true;
+        RefreshHolds();
     }
 
     private void SettingsPopup_Closed(object? sender, EventArgs e)
     {
         _settingsPopupClosedAt = DateTime.UtcNow;
+        RefreshHolds();
         CommitDeferredPopupScale();
 
         SaveWindowPosition();
@@ -1331,7 +1349,7 @@ public partial class MainWindow : Window
         RootContentGrid.RowDefinitions[order.Bar].Height = new GridLength(_miniActive ? 30 : 48);
         RootContentGrid.RowDefinitions[1 - order.Bar].Height = new GridLength(1, GridUnitType.Star);
 
-        TopBarBorder.BorderThickness = reverse ? new(0, 1, 0, 0) : new(0, 0, 0, 1);
+        TopBarBorder.BorderThickness = new Thickness(0);
         Grid.SetRow(MasterCard, order.Speaker);
         Grid.SetRow(MainMicSection, order.Microphone);
         MasterCard.Visibility = !_miniActive && TabInput.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
@@ -1369,7 +1387,7 @@ public partial class MainWindow : Window
     {
         if (_isUpdatingUi || sender is not RadioButton { Tag: string lang }) return;
 
-        _settings.Language = string.Equals(lang, "EN", StringComparison.OrdinalIgnoreCase) ? "EN" : "RU";
+        _settings.Language = lang is "RU" or "EN" ? lang : "Auto";
         SettingsStore.Save(_settings);
         Loc.Instance.SetLanguage(_settings.Language);
     }
@@ -1385,7 +1403,7 @@ public partial class MainWindow : Window
     internal void ApplyNewSettings()
     {
         PinButton.Background = _settings.AlwaysOnTop ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
-        MediaVolume.ApplyLabels(_settings.MiniPlayer,_settings,MasterHeader,MasterDeviceName,
+        MediaVolume.ApplyLabels(_settings.MiniPlayer ? SurfaceMode.Mini : SurfaceMode.Main,_settings,MasterHeader,MasterDeviceName,
             MasterPercentText,MasterInlinePercent);
         ContentHeight.InvalidatePath(MasterHeader,MasterCard);
         MediaButtons.Configure(Media, _settings);
@@ -1400,7 +1418,10 @@ public partial class MainWindow : Window
         SetMiniMode(_settings.MiniPlayer);
         if (!changingMode && IsLoaded && (_miniActive || IsVisible)) ApplyUiScale(_uiScale,false);
         ConfigureMeters();
-
+        _tabs?.Set(_settings.MainTabs);
+        Percentage.Apply(this,_settings.Percent(Mode));
+        ApplyGlass();
+        QueueAdapt();
     }
 
     private void NewSettings_Changed(object sender, RoutedEventArgs e)
@@ -1430,6 +1451,7 @@ public partial class MainWindow : Window
     private void MiniToggle_Click(object sender, RoutedEventArgs e)
     {
         SettingsPopup.IsOpen = false;
+        if(Locked) { LockNotice(); return; }
         _settings.MiniPlayer = !_miniActive;
         ApplyNewSettings();
         SettingsStore.Save(_settings);
@@ -1464,6 +1486,10 @@ public partial class MainWindow : Window
 
         RootContentGrid.MaxWidth = enabled ? MiniInnerWidth : BaseInnerWidth;
         AudioBody.Margin = enabled ? new Thickness(4, 1, 4, 3) : new Thickness(11, 10, 11, 11);
+        MasterCard.BorderThickness=enabled?new Thickness(0):new Thickness(1);
+        MasterCard.CornerRadius=new CornerRadius(enabled?13:10);
+        MasterCard.SetResourceReference(Border.BackgroundProperty,enabled?"WindowBgBrush":"CardBgBrush");
+        TopBarBorder.SetResourceReference(Border.BackgroundProperty,enabled?"WindowBgBrush":"TopBarBgBrush");
         MasterCard.Padding = enabled ? new Thickness(8, 5, 8, 5) : new Thickness(10, 8, 10, 8);
 
         if (enabled)
@@ -1477,7 +1503,8 @@ public partial class MainWindow : Window
             _beforeMiniTab = null;
         }
         ApplyUiScale(_settings.ScaleFor(Mode,ModeDisplay().Key), clampToMonitor: IsLoaded);
-        if (!enabled && !_priorBounds.IsEmpty && (_priorExternal || _priorManual || _priorMaximized))
+        if(enabled && IsLoaded) RestoreSize();
+        if (!Following && !enabled && !_priorBounds.IsEmpty && (_priorExternal || _priorManual || _priorMaximized))
         {
             _applyingScale = true;
             try
@@ -1492,7 +1519,7 @@ public partial class MainWindow : Window
             }
             finally { _applyingScale = false; }
         }
-        if (IsLoaded && IsVisible && (enabled ? _settings.MiniMaximized : _priorMaximized))
+        if (!Following && IsLoaded && IsVisible && (enabled ? _settings.MiniMaximized : _priorMaximized))
         {
             KeepOnMonitor(true);
             WindowState = WindowState.Maximized;
@@ -1513,6 +1540,7 @@ public partial class MainWindow : Window
         FillDevices(menu,sender==MiniMicButton);
         if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = Loc.Instance.NoActiveDevicesText, IsEnabled = false });
         menu.Closed += (_, _) => { menu.Items.Clear(); menu.PlacementTarget = null; };
+        HoldMenu(this,menu);
         menu.IsOpen = true;
     }
 
@@ -1753,6 +1781,7 @@ public partial class MainWindow : Window
         if (!AudioManager.IsValidEndpointId(id)) return;
         e.Handled = true;
         var menu = DeviceSettingsMenu.Create(card, id!, _uiScale);
+        HoldMenu(this,menu);
         menu.IsOpen = true;
     }
 
@@ -2112,6 +2141,7 @@ public partial class MainWindow : Window
             menu.Items.Clear();
             menu.PlacementTarget = null;
         };
+        HoldMenu(this,menu);
         menu.IsOpen = true;
     }
 
@@ -2121,6 +2151,7 @@ public partial class MainWindow : Window
 
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        QueueAdapt();
         if (!IsLoaded || _placingTile || _applyingScale || _fittingWindow || _restoreQueued || WindowState != WindowState.Normal) return;
         // A wider shell-managed window or a full-height tile must not be resized
         // back to the natural content height when changing tabs.
@@ -2134,6 +2165,7 @@ public partial class MainWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
         DisplayInfo.Clear();
+        RecoverMonitor();
         if (_trayFlyout?.IsVisible==true) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,RefreshTrayDisplay);
         _tabBottom = null;
         if (!IsLoaded) return;
@@ -2149,6 +2181,7 @@ public partial class MainWindow : Window
     private void Maximize_Click(object sender, RoutedEventArgs e)
     {
         SettingsPopup.IsOpen = false;
+        if(Locked) return;
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     }
 

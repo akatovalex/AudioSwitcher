@@ -17,6 +17,12 @@ internal static class Smoke
         ThemeManager.Initialize("Dark");
         try
         {
+            if (args is ["--windows-lab"] or ["--windows-lab","--soak"])
+            {
+                app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+                WindowsLab.Run(args.Length==2);
+                return;
+            }
             if (args is ["--perf"])
             {
                 app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
@@ -130,7 +136,7 @@ internal static class Smoke
                 double distance=TitleMotion.Distance(true,line,viewport);
                 if (distance<=0 || line<=viewport || viewport>=width || track+1<line || !strip.TitleClip.ClipToBounds)
                     throw new InvalidOperationException("Long title or viewport measured incorrectly. "+sizes);
-                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || strip.SeekSpace.ActualWidth<host.ActualWidth-1)
+                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || Math.Abs(strip.SeekSpace.ActualWidth+(compact?options.CoverSize+8:0)-host.ActualWidth)>1)
                     throw new InvalidOperationException("Seek row does not span the card. "+sizes);
 
                 var animation=MediaStrip.CreateTitleAnimation(distance);
@@ -140,6 +146,10 @@ internal static class Smoke
                     Math.Abs((slide.KeyTime.TimeSpan.TotalSeconds-5)*TitleMotion.Speed-distance)>.001)
                     throw new InvalidOperationException("Title animation pace or endpoint changed. "+sizes);
 
+                double start=strip.SeekSpace.TranslatePoint(new Point(0,0),host).X;
+                if (Math.Abs(start-(compact?options.CoverSize+8:0))>1 ||
+                    (compact && strip.Artwork.ActualWidth!=options.CoverSize))
+                    throw new InvalidOperationException("Cover and seek intersection. "+sizes);
                 strip.Display("Hi","",true,null,true);
                 Layout(host,strip,width);
                 double shortWidth=strip.TitleLine.ActualWidth;
@@ -216,14 +226,30 @@ internal static class Smoke
             throw new InvalidOperationException("Incorrect media presence.");
         media.Display("","",null,null,false);
         if (media.Artwork.Visibility!=Visibility.Collapsed || media.SeekSpace.Visibility!=Visibility.Collapsed ||
-            main.MasterHeader.Visibility!=Visibility.Collapsed || main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
-            throw new InvalidOperationException("Idle player must not reserve cover, seek or label space.");
+            main.MasterHeader.Visibility!=Visibility.Visible || main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Idle player must hide artwork and seek and keep the default top percentage.");
         media.Display("Track","Artist",true,null,true);
         if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height!=48 || Grid.GetRow(media.Commands)!=1 ||
             media.TitleLine.Orientation!=Orientation.Horizontal || media.ArtistSeparator.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("Missing mini cover or caption above commands.");
         if (!Equals(media.TitleClip.ToolTip,"Track · Artist"))
             throw new InvalidOperationException("Media tooltip lacks a title or artist.");
+        foreach(var m in Enum.GetValues<EmptyPlayer>())
+        foreach(bool edge in new[]{true,false})
+        {
+            settings.EmptyHeight=m;
+            media.SetEdge(edge);
+            media.Display("Track","Artist",true,null,true);
+            media.ShowTimeline(true,true);
+            var full=media.Height;
+            media.Display("","",null,null,false);
+            if(media.Artwork.Visibility!=Visibility.Collapsed || media.Commands.IsEnabled ||
+                (ViewPolicy.Reserve(m,edge)?media.Height!=full:media.Height!=0))
+                throw new InvalidOperationException($"Idle height {m}, edge={edge}.");
+        }
+        settings.EmptyHeight=EmptyPlayer.Auto;
+        media.SetEdge(false);
+        media.Display("Track","Artist",true,null,true);
         settings.MiniTitleAbove=false;
         settings.MiniSignalMeter=false;
         settings.ScrollMediaTitle=false;
@@ -243,17 +269,19 @@ internal static class Smoke
         if (media.Artwork.Background is System.Windows.Media.ImageBrush || media.Artwork.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("Stale artwork or missing placeholder on pause.");
         settings.MediaArtwork=false;
-        settings.MiniShowPercent=true;
+        settings.MiniPercent=PercentMode.Right;
         main.ApplyNewSettings();
         if (media.Artwork.Visibility!=Visibility.Collapsed || main.MasterHeader.Visibility!=Visibility.Collapsed ||
             main.MasterInlinePercent.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("Percent alone should be beside slider.");
         settings.MiniShowDeviceName=true;
+        settings.MiniPercent=PercentMode.Above;
         main.ApplyNewSettings();
         if (main.MasterHeader.Visibility!=Visibility.Visible || main.MasterPercentText.Visibility!=Visibility.Visible ||
             main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Output caption and percentage.");
-        settings.MiniShowDeviceName=settings.MiniShowPercent=false;
+        settings.MiniShowDeviceName=false;
+        settings.MiniPercent=PercentMode.Off;
         settings.MediaArtwork=true;
         media.Display("","",null,null,false);
         settings.MediaCommands = false;
@@ -412,7 +440,7 @@ internal static class Smoke
             Arrange(flyout,width,mini);
             if (flyout.TrayMasterCard.Visibility!=Visibility.Visible || flyout.TrayMicSection.Visibility!=Visibility.Collapsed ||
                 flyout.DeviceScroll.Visibility!=Visibility.Collapsed || flyout.TrayAppsPanel.Visibility!=Visibility.Collapsed ||
-                flyout.TrayMasterHeader.Visibility!=Visibility.Collapsed || flyout.TrayMedia.Surface.Height!=34 || mini>=audio || main.Settings.MiniPlayer)
+                flyout.TrayMasterHeader.Visibility!=Visibility.Visible || flyout.TrayMedia.Surface.Height!=34 || mini>=audio || main.Settings.MiniPlayer)
                 throw new InvalidOperationException("Tray mini tab should only show primary audio and transport.");
             flyout.ApplyTabLayout(TrayFlyoutMode.Mixer);
             double restored=MeasureMixer("After mini");

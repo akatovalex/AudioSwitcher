@@ -17,6 +17,7 @@ public partial class MainWindow
 
     internal bool CanDragFrom(DependencyObject? target)
     {
+        if(Locked) return false;
         while (target != null)
         {
             if (target == this || target == MainCardBorder) return true;
@@ -45,7 +46,7 @@ public partial class MainWindow
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_moveOrigin is not Point start || !IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) return;
+        if (Locked || _moveOrigin is not Point start || !IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) return;
         var delta = e.GetPosition(this) - start;
         if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;

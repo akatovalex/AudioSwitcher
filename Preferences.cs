@@ -62,7 +62,6 @@ public sealed partial class AppSettings
     public bool SignalMeters { get; set; } = true;
     public bool ReduceLoad { get; set; }
     public bool MiniShowDeviceName { get; set; }
-    public bool MiniShowPercent { get; set; }
     public bool MiniSignalMeter { get; set; } = true;
     public bool MiniTitleAbove { get; set; } = true;
     public bool StandardTitleAbove { get; set; }
@@ -150,11 +149,10 @@ internal readonly record struct SeekRange(long Start,long End,long Min,long Max,
 
 internal readonly record struct OutputLabels(bool Name, bool HeaderPercent, bool InlinePercent)
 {
-    internal static OutputLabels For(bool mini,AppSettings settings)
+    internal static OutputLabels For(SurfaceMode mode,AppSettings settings)
     {
-        bool name=!mini || settings.MiniShowDeviceName;
-        bool percent=!mini || settings.MiniShowPercent;
-        return new(name,name && percent,!name && percent);
+        var percent=settings.Percent(mode);
+        return new(mode!=SurfaceMode.Mini || settings.MiniShowDeviceName,percent==PercentMode.Above,percent==PercentMode.Right);
     }
 }
 
@@ -168,4 +166,105 @@ internal static class TitleMotion
 
     internal static double Distance(bool enabled,double textWidth,double viewport) =>
         enabled && double.IsFinite(textWidth) && viewport>=1 && textWidth-viewport>=1 ? textWidth+Gap : 0;
+}
+
+public enum PercentMode { Above, Right, Off }
+public enum EmptyPlayer { Auto, Dynamic, Fixed, Controls }
+public enum TabView { Both, Icons, Text, Auto }
+public enum ContentDock { Auto, Top, Center, Bottom }
+public enum WindowSizing { Free, Content }
+
+public sealed class GlassOptions
+{
+    public bool Enabled { get; set; }
+    private int _opacity=70, _blur=30;
+    public int Opacity { get=>_opacity; set=>_opacity=Math.Clamp(value,25,100); }
+    public int Blur { get=>_blur; set=>_blur=Math.Clamp(value,0,100); }
+}
+
+public sealed partial class AppSettings
+{
+    private int _cover=60;
+    public int CoverSize { get=>_cover; set=>_cover=Math.Clamp(value,44,72); }
+    public EmptyPlayer EmptyHeight { get; set; }
+    public PercentMode MainPercent { get; set; }
+    public PercentMode TrayPercent { get; set; }
+    private PercentMode? _miniPercent;
+    private bool? _legacyPercent;
+
+    // Defer migration until both legacy fields have been read, regardless of JSON order.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? MiniShowPercent { get=>null; set=>_legacyPercent=value; }
+    public PercentMode MiniPercent
+    {
+        get=>_miniPercent ?? (_legacyPercent switch {
+            false=>PercentMode.Off, true when !MiniShowDeviceName=>PercentMode.Right, _=>PercentMode.Above });
+        set=>_miniPercent=value;
+    }
+    public TabView MainTabs { get; set; }
+    public TabView TrayTabs { get; set; }
+    public bool LimitGrowth { get; set; }
+    public bool GeometryLocked { get; set; }
+    public WindowSizing Sizing { get; set; }
+    public ContentDock Alignment { get; set; }
+    public double SavedWidth { get; set; }
+    public double SavedHeight { get; set; }
+    public double PlayerWidth { get; set; }
+    public double PlayerHeight { get; set; }
+    public GlassOptions MainGlass { get; set; }=new();
+    public GlassOptions TrayGlass { get; set; }=new();
+    public GlassOptions MiniGlass { get; set; }=new();
+    internal GlassOptions Glass(SurfaceMode mode)=>mode switch
+    {
+        SurfaceMode.Mini=>MiniGlass, SurfaceMode.Tray=>TrayGlass, _=>MainGlass
+    };
+    internal PercentMode Percent(SurfaceMode mode)=>mode switch
+    {
+        SurfaceMode.Mini=>MiniPercent, SurfaceMode.Tray=>TrayPercent, _=>MainPercent
+    };
+    internal bool CapSize=>!GeometryLocked && (Sizing==WindowSizing.Content || LimitGrowth);
+    internal bool FollowContent=>!GeometryLocked && Sizing==WindowSizing.Content;
+    internal void NormalizeView()
+    {
+        MainGlass??=new(); MiniGlass??=new(); TrayGlass??=new();
+        if(!Enum.IsDefined(EmptyHeight)) EmptyHeight=default;
+        if(!Enum.IsDefined(Alignment)) Alignment=default;
+        if(!Enum.IsDefined(Sizing)) Sizing=default;
+        if(!Enum.IsDefined(MainTabs)) MainTabs=default;
+        if(!Enum.IsDefined(TrayTabs)) TrayTabs=default;
+        if(!Enum.IsDefined(MainPercent)) MainPercent=default;
+        if(!Enum.IsDefined(TrayPercent)) TrayPercent=default;
+        MiniPercent=Enum.IsDefined(MiniPercent) ? MiniPercent : default;
+        Language=Language?.ToUpperInvariant() switch {"EN"=>"EN","RU"=>"RU",_=>"Auto"};
+    }
+    internal static string ResolveLanguage(string? preference,string system)
+    {
+        var code=preference?.ToUpperInvariant();
+        return code is "EN" or "RU" ? code : system.Equals("ru",StringComparison.OrdinalIgnoreCase) ? "RU" : "EN";
+    }
+}
+
+internal static class ViewPolicy
+{
+    internal static bool Reserve(EmptyPlayer mode,bool edge)=>mode is EmptyPlayer.Fixed or EmptyPlayer.Controls ||
+        (mode==EmptyPlayer.Auto && edge);
+    internal static ContentDock Dock(ContentDock value,bool reverse)=> value==ContentDock.Auto ?
+        reverse ? ContentDock.Bottom : ContentDock.Top : value;
+    internal static bool CompactTabs(TabView view,double available,double need,bool compact) =>
+        view==TabView.Icons || (view==TabView.Auto && available < need+(compact?10:0));
+    internal static bool NearEdge(int x,int y,int w,int h,int areaW,int areaH,double dpi)
+    {
+        double tolerance=Math.Ceiling(8*dpi);
+        return Math.Min(Math.Min(Math.Abs((double)x),Math.Abs((double)y)),
+            Math.Min(Math.Abs((double)areaW-x-w),Math.Abs((double)areaH-y-h)))<=tolerance;
+    }
+    internal static double Height(bool mini,bool active,bool edge,bool cover,bool above,bool seek,AppSettings s)
+    {
+        if(!s.MediaCommands) return 0;
+        if(!mini) return (above?52:42)+(seek?18:0);
+        bool reserve=Reserve(s.EmptyHeight,edge);
+        if(!active && !reserve) return 0;
+        double rows=((reserve?s.MiniTitleAbove:above)?48:34)+((reserve?s.MediaSeek:seek)?18:0);
+        return Math.Max(rows,(reserve?s.MediaArtwork:cover)?s.CoverSize:0);
+    }
 }

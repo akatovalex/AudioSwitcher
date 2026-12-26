@@ -60,6 +60,10 @@ public partial class TrayFlyoutWindow : Window
     {
         _controller = controller;
         InitializeComponent();
+        _tabs=new TabLayout(NavHost,NavMixer,NavAudio,NavMicrophones,TrayMini);
+        _controller.SetupMenus(this);
+        Closed+=(_,_)=>_glass?.Dispose();
+        TrayMedia.SetEdge(true);
         TrayMedia.AlignAction(TrayMasterLoudnessBtn,TrayMasterCard);
         TrayMedia.SizeChanged+=ListSizeChanged;
         SetMedia();
@@ -90,12 +94,15 @@ public partial class TrayFlyoutWindow : Window
     private void SetMedia()
     {
         var s=_controller.Settings;
+        _tabs?.Set(s.TrayTabs);
+        Percentage.Apply(this,s.Percent(_mode==TrayFlyoutMode.Mini?SurfaceMode.Mini:SurfaceMode.Tray));
+        UpdateGlass();
         TrayMedia.Configure(_controller.Media,s);
         SetOutputLabels(_mode==TrayFlyoutMode.Mini);
     }
     private void SetOutputLabels(bool mini)
     {
-        MediaVolume.ApplyLabels(mini,_controller.Settings,TrayMasterHeader,TrayMasterDeviceName,
+        MediaVolume.ApplyLabels(mini ? SurfaceMode.Mini : SurfaceMode.Tray,_controller.Settings,TrayMasterHeader,TrayMasterDeviceName,
             TrayMasterPercentText,TrayMasterInlinePercent);
         ContentHeight.InvalidatePath(TrayMasterHeader,TrayMasterCard);
     }
@@ -152,6 +159,7 @@ public partial class TrayFlyoutWindow : Window
 
         if (IsVisible) return;
         Show();
+        UpdateGlass();
         QueueResize();
         Activate();
 
@@ -201,6 +209,8 @@ public partial class TrayFlyoutWindow : Window
         TrayMicMeterTransform.ScaleX = 0;
         TrayMasterMeterTransform.ScaleX = 0;
 
+        _glass?.Dispose();
+        _glass=null;
         bool wasVisible = IsVisible;
         if (wasVisible)
             Hide();
@@ -496,12 +506,7 @@ public partial class TrayFlyoutWindow : Window
 
     private void UpdateMasterLoudnessVisual(bool hasDevice, bool enabled)
     {
-        var visibility=hasDevice ? Visibility.Visible : Visibility.Collapsed;
-        if (TrayMasterLoudnessBtn.Visibility!=visibility)
-        {
-            TrayMasterLoudnessBtn.Visibility=visibility;
-            TrayMedia.AlignTransport();
-        }
+        TrayMedia.SetActionAvailable(hasDevice);
         TrayMasterLoudnessBtn.ToolTip = enabled
             ? Loc.Instance.LoudnessOnTooltip
             : Loc.Instance.LoudnessOffTooltip;
@@ -620,7 +625,7 @@ public partial class TrayFlyoutWindow : Window
 
     private void Window_Deactivated(object? sender, EventArgs e)
     {
-        if (_isContextMenuOpen || _isDraggingItem)
+        if (_isContextMenuOpen || _isDraggingItem || _controller.TrayHeld)
             return;
 
         LastDeactivatedAt = DateTime.UtcNow;
@@ -911,6 +916,7 @@ public partial class TrayFlyoutWindow : Window
             menu.Items.Clear();
             menu.PlacementTarget = null;
         };
+        _controller.HoldMenu(this,menu);
         menu.IsOpen = true;
     }
 
@@ -935,6 +941,7 @@ public partial class TrayFlyoutWindow : Window
                 if (IsVisible && !IsActive && !_isContextMenuOpen) HideFlyout();
             });
         };
+        _controller.HoldMenu(this,menu);
         menu.IsOpen = true;
     }
 

@@ -43,7 +43,7 @@ public static class SettingsStore
                 : 1.0;
             data.Theme = ThemeManager.NormalizeMode(data.Theme);
             data.IconStyle = IconPixels.Parse(data.IconStyle).ToString();
-            data.Language = string.Equals(data.Language, "EN", StringComparison.OrdinalIgnoreCase) ? "EN" : "RU";
+            data.NormalizeView();
 
             var cleanFavorites = new Dictionary<string, FavoriteEntry>(StringComparer.OrdinalIgnoreCase);
             if (data.Favorites != null)

@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.3.1", branch = "release/" + version, tag = "v" + version;
+const string version = "1.3.2", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -18,7 +18,16 @@ try
         throw new ArgumentException("Use build, prepare [repo] or publish [repo].");
     string repo = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args.Length == 2 ? args[1] : @"D:\ai\AudioSwitch"));
     string tree = repo + "-" + tag;
-    var files = JsonSerializer.Deserialize<ReleaseFile[]>(File.ReadAllText(Path.Combine(root,"files.json")))!;
+    var files = JsonSerializer.Deserialize<ReleaseFile[]>(File.ReadAllText(Path.Combine(root,"files.json")));
+    if (files is not { Length: >0 } || files.Any(f => f==null || string.IsNullOrEmpty(f.path) ||
+        f.accept is not { Length: >0 } || !f.accept.Contains(f.hash)) ||
+        files.Select(f=>f.path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=files.Length)
+        throw new InvalidDataException("Invalid files.json. Extract the full package again.");
+    string[] required = ["AudioSwitch.csproj","AudioSwitch.manifest","eng/Program.cs","Build.bat",
+        "README.md","CHANGELOG.md","RELEASE-"+version+".md","VALIDATION-"+version+".md",
+        "checks/Program.cs","checks/Wpf/Smoke.cs",".github/workflows/audioswitch-release.yml"];
+    if(required.Except(files.Select(f=>f.path)).FirstOrDefault() is string missing)
+        throw new InvalidDataException("Missing manifest entry: "+missing);
     string Source(ReleaseFile file) => Path.Combine(root, "source", file.path);
     string Target(ReleaseFile file) => Path.Combine(tree, file.path);
     foreach (var file in files)

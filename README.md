@@ -1,112 +1,81 @@
-# AudioSwitch 1.3.1
+# AudioSwitch 1.3.2
 
-Микшер для Windows 10 (1809 и новее) и Windows 11. Переключайте звук между наушниками и динамиками, регулируйте громкость отдельных приложений и отключайте микрофон из трея.
+A compact volume mixer, device switcher and media controller for Windows 10 and 11 x64. Run it from the notification area, keep a small player above your work or leave a full-height mixer on a second display.
 
-**[Скачать последнюю версию](../../releases/latest)** · Windows x64 · Русский и английский интерфейс
+## Getting started
+
+1. Download `AudioSwitch.exe` and `SHA256SUMS.txt` from the same release. Compare the hash with `Get-FileHash .\AudioSwitch.exe -Algorithm SHA256`.
+2. Place the executable in a permanent folder and run it as your normal Windows user. The single-file build includes the .NET runtime. No installer is needed.
+3. Select **Mixer** for individual applications, **Audio** to change the output or **Microphones** for input devices. Drag from anywhere on a volume rail. Click a speaker or microphone icon to mute.
+4. Open the gear for settings and the version number. The interface follows the Windows display language, with English as fallback. Selecting English or Russian explicitly overrides automatic selection.
+5. The close button normally returns to the tray. Use **Exit** from the tray to stop the program before replacing the EXE.
 
 <table>
-<tr><th>Микшер</th><th>Мини-плеер и панель трея</th></tr>
-<tr><td valign="top" align="center"><img src="docs/screenshots/mixer.png" width="384" alt="Общая громкость, приложения и микрофон"></td>
-<td valign="top" align="center"><img src="docs/screenshots/mini.png" width="256" alt="Выбор выхода, громкость и управление воспроизведением"><br><br><img src="docs/screenshots/tray.png" width="358" alt="Устройства воспроизведения в панели трея"></td></tr>
+<tr><td valign="top"><img src="docs/screenshots/mixer.png" width="384" alt="Mixer with master volume, application levels and microphone"></td>
+<td valign="top"><img src="docs/screenshots/mini.png" width="256" alt="Mini player"><br><br><img src="docs/screenshots/tray.png" width="358" alt="Output selection in the tray"></td></tr>
 </table>
 
-## Первые шаги
+The source kit includes illustrative screenshots from 1.3.1. Windows release preparation renders these views again from the current XAML using sample data. It never captures your desktop.
 
-1. В разделе **Releases** скачайте `AudioSwitch.exe` и положите его в постоянную папку. Устанавливать .NET отдельно не требуется.
-2. Запустите приложение. На вкладке **Аудио** нажмите на нужное устройство вывода. На вкладке **Микрофоны** выберите устройство записи.
-3. Откройте **Микшер**. Потяните ползунок за любую точку полосы. Нажмите на динамик или микрофон, чтобы выключить звук. Нажмите ещё раз, чтобы вернуть его.
-4. Нажмите шестерёнку для настройки темы, масштаба, автозапуска и поведения окна. Версия программы указана в настройках.
+## Controls
 
-Крестик по умолчанию сворачивает окно в трей. Чтобы полностью завершить работу, нажмите **Выход** в панели трея.
-
-## Быстрые действия
-
-| Действие | Результат |
+| Action | Result |
 | --- | --- |
-| Левая кнопка мыши по значку в трее | Открыть последнюю вкладку трея или закрыть панель |
-| Правая кнопка по значку в трее | Открыть краткое меню или вкладку «Аудио», если меню выключено |
-| Нажатие колёсика по значку в трее | Открыть основное окно |
-| Прокрутка над значком в трее | Изменить общую громкость с шагом 2% |
-| Нажатие колёсика в любой точке основного окна | Включить мини-плеер или вернуться в обычное окно |
-| Перетаскивание за фон или свободную часть карточки | Переместить окно |
-| Перетаскивание за метку слева в строке | Изменить порядок приложений или устройств |
-| Кнопка с булавкой | Закрепить окно поверх остальных |
-| Наведение на кнопку разворачивания в Windows 11 | Показать доступные макеты, если они включены в системе |
+| Left-click the tray icon | Toggle the tray panel. It remembers the selected tab by default. |
+| Right-click the tray icon | Show the quick output menu. Switch this off to go directly to Audio. |
+| Middle-click the tray icon | Open the main window. |
+| Roll the wheel over the tray icon | Adjust the master level in 2% steps. |
+| Middle-click inside the window | Switch between full and mini views when geometry is unlocked. |
+| Choose Mini inside the tray | Open playback inside that panel, leaving the main window in place. |
+| Drag a free area or the grip on a row | Move the window or reorder a list. |
+| Right-click a tab, volume, cover, title or timeline | Change an option for that part or open its settings page. |
+| Right-click an empty area | Lock the window, pin it, reset size, adjust the layout or restore hidden elements. |
 
-В Windows 11 макеты также открываются сочетанием **Win + Z**. Чтобы увидеть список доступных устройств вывода, щёлкните правой кнопкой по значку приложения на панели задач. Для этого в Windows должны быть включены списки переходов.
+Favorite and hidden applications keep their order. Unavailable devices appear in the disconnected section even when favorited. Enable the device context menu to open Windows settings from a compatible endpoint. Some drivers do not expose loudness correction. The taskbar jump list needs jump lists enabled in Windows.
 
-## Мини-плеер и музыка
+## Set up a player
 
-Четвёртая вкладка **в трее** открывает мини-плеер прямо в панели. Главное окно остаётся в прежнем режиме. В самом окне используйте четвёртую кнопку или нажмите колёсико мыши, чтобы переключаться между обычным видом и мини-плеером. Кнопка доступна всегда.
+Start a media session in an application that publishes Windows media controls. The title and muted artist text can sit above the buttons or alongside them. Long titles pause for five seconds and scroll in one direction. Turn scrolling off for static text. Hover over the cover for the full title. A missing cover reserves a square only while a session exists.
 
-**Положение окна** сохраняется для каждого режима отдельно. У края экрана мини-плеер запоминает сторону, а при размещении в зоне привязки ещё и размер зоны относительно рабочей области монитора. Состав группы окон в Windows программа не восстанавливает.
+The mini cover is 60 logical units by default, adjustable from 44 to 72 independently of scale. Hover to reveal position, duration and seeking to the right of the cover. Point at the bar for an estimate. Live streams and some players do not provide a usable timeline.
 
-**Название над кнопками** включено в мини-плеере окна и трея. Автор или канал отображается серым рядом с названием. Чтобы вернуть управление в один ряд, откройте **Мини-плеер и мультимедиа → Мини-плеер** и отключите этот параметр. В группе **Обычное окно и трей** он изначально выключен. Если названия и автора нет, дополнительная строка исчезает.
+| Without media | What happens |
+| --- | --- |
+| Auto | Reserve the media height near any edge of the current work area. Collapse it elsewhere. |
+| Dynamic | Remove the media row. |
+| Fixed | Keep its height with playback controls hidden. |
+| With controls | Keep its height and show inactive transport buttons. |
 
-**Прокрутка длинных названий** включена. Если строка не помещается, через пять секунд текст начинает медленно двигаться влево. Следующая копия доходит до начала строки, останавливается на пять секунд и продолжает движение в том же направлении. Скорость движения не зависит от частоты обновления. При изменении размеров окна прокрутка продолжается, пока подпись не помещается целиком. Короткие названия неподвижны. Прокрутку можно отключить в группе **Воспроизведение**.
+An explicitly resized, snapped or locked window can retain its outer dimensions. Reset size to return to automatic sizing. The volume percentage can be above the rail, beside it or hidden, independently for the main window, tray and mini view. Both mini surfaces use the mini preferences.
 
-**Обложка** показывает полное название и автора при наведении. Для трека без изображения остаётся пустое поле, поэтому кнопки сохраняют положение. Когда активного медиа нет или показ обложек выключен, место освобождается.
+## Arrange the window
 
-**Громкость** меняется основным ползунком устройства. Для отдельных приложений используйте микшер. В настройках откройте **Мини-плеер и мультимедиа**, чтобы независимо включить название устройства и громкость в процентах. Изначально оба параметра выключены. Если нужны только проценты, они появляются справа от ползунка. Выбор применяется к мини-плееру в окне и в трее.
+- **Free** allows unused space around compact controls. Try **Center** on a portrait display. **Auto** aligns to the top in normal order and to the bottom in reverse order.
+- **Fit content** follows the active tab. It takes priority over the optional enlargement limit. Free mode remembers the limit. Reset restores the current natural size and keeps your scale.
+- **Lock window position and size** takes precedence over resizing and changing modes. Unlock before changing scale, cover size or window mode. Pinning above other windows remains independent. Monitor changes may move an inaccessible window back into view.
+- Set tab labels separately in the window and tray. Choose icons with text, icons, text or Auto. Auto uses a small width buffer near the transition.
+- Use common or separate scales for the main window, tray and player. Per-display scaling is optional.
 
-**Индикатор уровня сигнала** в группе **Мини-плеер** управляет движущейся полосой в мини-плеере окна и трея. Можно отключить её и оставить индикаторы в микшере. Если общий показ уровней в разделе **Звук и производительность** отключён, индикаторы выключены везде.
+## Transparency and performance
 
-**Перемотка** занимает всю ширину под блоком воспроизведения вместе с обоими таймкодами. Она доступна для источников с поддержкой перехода по времени. Наведите указатель на блок музыки, затем на серую полосу. Метка над курсором показывает примерное время перехода. Чтобы перейти к выбранной позиции, нажмите и отпустите кнопку мыши. Перетаскивание также работает. Чтобы видеть полосу постоянно, отключите **Скрывать полосу перемотки до наведения**.
+Aero is optional and off by default. Each surface remembers its setting. Start at 70% opacity and hover to restore full opacity. The tray fades its background only. The desktop window requests a system backdrop on supported Windows 11 builds. Windows chooses blur strength. Without blur the entire desktop window fades, with a 55% minimum to keep text visible. Reduced load skips blur. High contrast disables the effect. The tray's Mini tab uses the mini opacity without blur.
 
-## Вкладки настроек
+The tray icon still reflects the volume and microphone. The taskbar uses a static icon. Dynamic taskbar experiments live in the separate Windows measurement tool.
 
-| Вкладка | Возможности |
-|---|---|
-| Общие | Язык, автозапуск и обратный порядок элементов |
-| Оформление | Тема и вид значка |
-| Масштаб | Единый масштаб или отдельные значения окна, трея и мини-плеера, профили мониторов |
-| Звук и производительность | Подсветка, уровень сигнала, снижение нагрузки, контекстное меню устройств и системные настройки |
-| Трей | Краткое меню, последняя вкладка и действие при закрытии |
-| Мини-плеер и мультимедиа | Название устройства, проценты, индикатор мини-плеера, положение и прокрутка текста, управление музыкой, обложка и перемотка |
+## Updates and local data
 
-В обычном окне панель вкладок настроек находится сверху. В трее и при обратном порядке она находится снизу. Наведите курсор на значок, чтобы узнать название вкладки.
+Exit AudioSwitch first. Back up `%LOCALAPPDATA%\AudioSwitch\settings.json` before trying an update or rolling back. Replace the EXE in the same folder. The old mini percentage setting migrates automatically. Startup stays off for a new profile. A previous selection is retained. The app uses Windows audio and media APIs and stores preferences locally.
 
-**Масштаб.** Откройте настройки на нужном мониторе. Для независимых значений отключите **Единый масштаб интерфейса**. Три ползунка задают масштаб окна, трея и мини-плеера. Вкладка мини-плеера в трее использует масштаб мини-плеера. Диапазон от 80 до 180% с шагом 5%. Щелчок по проценту возвращает 100%. Масштаб применяется после отпускания мыши. Раздельные профили учитывают идентификатор дисплея, разрешение и DPI. При выключении профилей действуют прежние общие значения.
+## Build and verify
 
-**Фоновая работа.** По умолчанию включены общий масштаб, краткое меню, последняя вкладка трея, перемотка при наведении и живые индикаторы. Подсветка активности, профили мониторов и режим сниженной нагрузки выключены. Обновление сохраняет явные значения из прежних настроек. Щелчок по значку громкости всегда управляет установленным уровнем независимо от индикатора.
-
-**Автозапуск выключен при первой установке.** Если программа уже запускается вместе с Windows, обновление сохраняет прежний путь. Чтобы привязать новый EXE, положите его в постоянную папку и включите автозапуск в разделе **Общие**. Если переключатель уже включён, выключите и снова включите его. При входе в Windows приложение откроется в трее.
-
-При малой высоте окна вкладки «Микшер» и «Аудио» сохраняют управление выходом, «Микрофоны» сохраняет управление входом. Когда высоты не хватает, микшер сначала сокращает и скрывает панель микрофона. Затем список приложений становится прокручиваемым. Группировкой, углами и привязкой окон управляет Windows.
-
-## Приложения и устройства
-
-- Звезда добавляет приложение или устройство в избранное. Отключённое устройство остаётся в разделе **Отключённые**, даже если оно избранное.
-- Скрытые приложения доступны в группе **Скрытые**. Если приложение ещё не появилось в микшере, запустите в нём воспроизведение.
-- Кнопка выбора выхода в строке приложения позволяет направить его звук на другое устройство.
-- Для перехода к параметрам устройства нажмите на него правой кнопкой. В главном окне сначала включите **Контекстное меню устройств в окне**.
-- Тонокомпенсация зависит от драйвера. При изменении системных параметров Windows может запросить подтверждение администратора.
-
-## Обновление
-
-Завершите AudioSwitch через трей, замените EXE в прежней папке и снова запустите его. Настройки хранятся в `%LOCALAPPDATA%\AudioSwitch\settings.json`.
-
-Для проверки скачанного EXE сравните результат команды с файлом `SHA256SUMS.txt` из того же релиза.
+Use Windows x64 with the .NET 8 SDK and Desktop Runtime. From this directory run the following commands in PowerShell.
 
 ```powershell
-Get-FileHash .\AudioSwitch.exe -Algorithm SHA256
+.\Build.bat
+.\MeasureMeters.bat
+.\MeasureWindows.bat
 ```
 
-## Сборка из исходников
+Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.2\`. The other commands run optional benchmarks.
 
-Нужны Windows x64 и .NET 8 SDK. В папке с `AudioSwitch.csproj` выполните команду
-
-```cmd
-Build.bat
-```
-
-Сборка запускает автоматические проверки и тест разметки WPF. Готовая программа и контрольная сумма появятся в `artifacts\v1.3.1\`. Снимки интерфейса с демонстрационными данными сохраняются в `artifacts\screenshots\`. Для их создания тест рисует только элементы AudioSwitch, без захвата рабочего стола и чтения списка реальных устройств.
-
-[Изменения в 1.3.1](RELEASE-1.3.1.md)
-
-
-## Проверка производительности
-
-Из каталога проекта запустите `MeasureMeters.bat` в терминале Windows. Примерно за 40 секунд тест сравнит прямое отображение, сглаживание, экономичный режим и скрытое окно на 32 синтетических полосах. Он напечатает затраты процессорного времени относительно одного ядра, рабочий набор процесса, объём выделений, число замеров и кадров WPF. Не сворачивайте окно во время первых трёх серий. Тест не меняет реальную громкость и не читает микрофон.
-
-Проверка только арифметики доступна через `dotnet run --project checks/AudioSwitch.Checks.csproj -c Release -- --bench`.
+Read the [release notes](RELEASE-1.3.2.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.2.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.

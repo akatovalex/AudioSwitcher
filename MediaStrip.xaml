@@ -1,7 +1,4 @@
-<UserControl x:Class="AudioSwitch.MediaStrip"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="clr-namespace:AudioSwitch" Focusable="False" HorizontalContentAlignment="Stretch">
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:AudioSwitch" x:Class="AudioSwitch.MediaStrip" Focusable="False" HorizontalContentAlignment="Stretch">
     <UserControl.Resources>
         <Style x:Key="Transport" TargetType="Button">
             <Setter Property="Width" Value="32"/>
@@ -45,7 +42,8 @@
             </Setter>
         </Style>
     </UserControl.Resources>
-    <StackPanel Background="Transparent">
+    <Grid Background="Transparent" x:Name="LayoutRoot"><Border x:Name="Artwork" ToolTipService.InitialShowDelay="300" ToolTip="{Binding ElementName=TitleClip, Path=ToolTip}" CornerRadius="9" Width="40" Height="40" Margin="0,0,7,0" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+        <StackPanel x:Name="MediaRows" VerticalAlignment="Center">
     <Grid x:Name="Surface" Height="42">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
@@ -54,31 +52,18 @@
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <Border x:Name="Artwork" Grid.RowSpan="2" ToolTipService.InitialShowDelay="300"
-                ToolTip="{Binding ElementName=TitleClip, Path=ToolTip}" CornerRadius="6" Width="40" Height="40" Margin="0,0,7,0" Visibility="Collapsed"/>
-        <local:CaptionViewport x:Name="TitleClip" Grid.Column="1" Margin="0,0,4,0"
-                               HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                               ClipToBounds="True" SizeChanged="CaptionSized">
-            <StackPanel x:Name="TitleTrack" Orientation="Horizontal"
-                        UseLayoutRounding="False" SnapsToDevicePixels="False"
-                        TextOptions.TextFormattingMode="Ideal">
+        <local:CaptionViewport x:Name="TitleClip" Grid.Column="1" Margin="0,0,4,0" HorizontalAlignment="Stretch" VerticalAlignment="Center" ClipToBounds="True" SizeChanged="CaptionSized">
+            <StackPanel x:Name="TitleTrack" Orientation="Horizontal" UseLayoutRounding="False" SnapsToDevicePixels="False" TextOptions.TextFormattingMode="Ideal">
                 <StackPanel.RenderTransform><TranslateTransform x:Name="TitleOffset"/></StackPanel.RenderTransform>
                 <StackPanel x:Name="TitleLine" SizeChanged="CaptionSized">
-                    <TextBlock x:Name="TitleText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    <TextBlock x:Name="ArtistSeparator" Text=" · " FontSize="11" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}" Visibility="Collapsed"/>
-                    <TextBlock x:Name="ArtistText" FontSize="10.5" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
+                    <TextBlock x:Name="TitleText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock x:Name="ArtistSeparator" Text=" · " FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ArtistText" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
                 </StackPanel>
-                <StackPanel x:Name="TitleRepeat" Visibility="Collapsed" IsHitTestVisible="False"
-                            Orientation="{Binding ElementName=TitleLine, Path=Orientation}">
-                    <TextBlock Text="{Binding ElementName=TitleText, Path=Text}" Visibility="{Binding ElementName=TitleText, Path=Visibility}"
-                               FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    <TextBlock Text=" · " FontSize="11" VerticalAlignment="Center" Visibility="{Binding ElementName=ArtistSeparator, Path=Visibility}"
-                               Foreground="{DynamicResource TextMutedBrush}"/>
-                    <TextBlock Text="{Binding ElementName=ArtistText, Path=Text}" Visibility="{Binding ElementName=ArtistText, Path=Visibility}"
-                               FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
+                <StackPanel x:Name="TitleRepeat" Visibility="Collapsed" IsHitTestVisible="False" Orientation="{Binding ElementName=TitleLine, Path=Orientation}">
+                    <TextBlock Text="{Binding ElementName=TitleText, Path=Text}" Visibility="{Binding ElementName=TitleText, Path=Visibility}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock Text=" · " FontSize="11" VerticalAlignment="Center" Visibility="{Binding ElementName=ArtistSeparator, Path=Visibility}" Foreground="{DynamicResource TextMutedBrush}"/>
+                    <TextBlock Text="{Binding ElementName=ArtistText, Path=Text}" Visibility="{Binding ElementName=ArtistText, Path=Visibility}" FontSize="10.5" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}"/>
                 </StackPanel>
             </StackPanel>
         </local:CaptionViewport>
@@ -86,8 +71,7 @@
             <Button Tag="177" Click="TransportClick" Style="{StaticResource Transport}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=PrevTrack}">
                 <Path Data="M0,0H2V12H0Z M13,0L3,6L13,12Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
-            <Button x:Name="Toggle" Tag="179" Click="TransportClick" Width="36" Style="{StaticResource Transport}"
-                Background="{DynamicResource AccentSoftBgBrush}" Foreground="{DynamicResource AccentTextBrush}" ToolTip="Play / Pause">
+            <Button x:Name="Toggle" Tag="179" Click="TransportClick" Width="36" Style="{StaticResource Transport}" Background="{DynamicResource AccentSoftBgBrush}" Foreground="{DynamicResource AccentTextBrush}" ToolTip="Play / Pause">
                 <Path x:Name="PlayGlyph" Data="M1,0 L12,7 L1,14Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
             <Button Tag="176" Click="TransportClick" Style="{StaticResource Transport}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=NextTrack}">
@@ -99,21 +83,14 @@
         <Grid x:Name="SeekContents" Visibility="Hidden" TextElement.FontSize="10" TextElement.Foreground="{DynamicResource TextMutedBrush}">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="PositionText" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-            <local:VolumeSlider x:Name="SeekBar" Grid.Column="1" Margin="5,0" RailHeight="2" Minimum="0" Maximum="1000" Height="18" Focusable="False"
-                Foreground="{DynamicResource SeekBrush}" Style="{StaticResource MinimalSliderStyle}" IsMoveToPointEnabled="False"
-                AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaSeek}"
-                MouseEnter="PreviewPosition" MouseMove="PreviewPosition" MouseLeave="EndPreview"
-                ValueChanged="PositionChanged" DragFinished="PositionFinished"/>
+            <local:VolumeSlider x:Name="SeekBar" Grid.Column="1" Margin="5,0" RailHeight="2" Minimum="0" Maximum="1000" Height="18" Focusable="False" Foreground="{DynamicResource SeekBrush}" Style="{StaticResource MinimalSliderStyle}" IsMoveToPointEnabled="False" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaSeek}" MouseEnter="PreviewPosition" MouseMove="PreviewPosition" MouseLeave="EndPreview" ValueChanged="PositionChanged" DragFinished="PositionFinished"/>
             <TextBlock x:Name="DurationText" Grid.Column="2" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
             <Canvas Grid.ColumnSpan="3" IsHitTestVisible="False">
-                <Border x:Name="PreviewBadge" Visibility="Collapsed" Canvas.Top="-19"
-                        CornerRadius="5" Padding="6,1" Background="{DynamicResource PopupBgBrush}"
-                        BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1">
-                    <TextBlock x:Name="PreviewTime" Typography.NumeralAlignment="Tabular"
-                               FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <Border x:Name="PreviewBadge" Visibility="Collapsed" Canvas.Top="-19" CornerRadius="5" Padding="6,1" Background="{DynamicResource PopupBgBrush}" BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1">
+                    <TextBlock x:Name="PreviewTime" Typography.NumeralAlignment="Tabular" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                 </Border>
             </Canvas>
         </Grid>
     </Grid>
     </StackPanel>
-</UserControl>
+</Grid></UserControl>
