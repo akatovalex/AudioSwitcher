@@ -1,5 +1,11 @@
 # Change log
 
+## 1.3.4.1
+
+- Embed application media players inside visible and hidden mixer cards in both windows.
+- Keep empty player hosts at zero height and preserve media settings.
+- Add a WPF template regression check.
+
 ## 1.3.4
 
 - Keep independent repeat loops alive while the panels are hidden. Restore the active full or mini mode on a tray middle-click.

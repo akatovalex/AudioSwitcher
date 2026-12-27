@@ -80,10 +80,29 @@ internal static class Smoke
             CheckMiniAndMedia(main);
             CheckTransportLayout();
             CheckPlayerProfiles();
+            CheckEmbeddedPlayers(main, flyout);
             if (args is ["--screenshots", var path]) Screenshots.Write(path);
             Console.WriteLine("WPF windows, settings, icons and scale template loaded.");
         }
         finally { ThemeManager.Shutdown(); }
+    }
+
+    private static void CheckEmbeddedPlayers(MainWindow main, TrayFlyoutWindow tray)
+    {
+        foreach (var (window, key) in new (Window, string)[] {
+            (main, "VisibleAppTemplate"), (main, "HiddenAppTemplate"),
+            (tray, "TrayVisibleAppTemplate"), (tray, "TrayHiddenAppTemplate") })
+        {
+            var template = (DataTemplate)window.Resources[key];
+            if (template.LoadContent() is not Border { Child: StackPanel panel } ||
+                panel.Children.Count < 2 ||
+                panel.Children[panel.Children.Count - 1] is not MixerPlayers players ||
+                panel.Children.OfType<MixerPlayers>().Count() != 1)
+                throw new InvalidOperationException("Player must be inside the application card: " + key);
+            players.Measure(new Size(300, double.PositiveInfinity));
+            if (players.DesiredSize.Height != 0)
+                throw new InvalidOperationException("Empty player host consumes space: " + key);
+        }
     }
 
     // Use detached visuals so no real media session or registry mutation is needed.

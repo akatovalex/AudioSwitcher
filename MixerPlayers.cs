@@ -59,7 +59,7 @@ public sealed class MixerPlayers : StackPanel
                 if(refresh)existing.Configure(source,settings);
                 continue;
             }
-            var strip=new MediaStrip{TraySurface=InTray,Margin=new Thickness(3,3,3,3)};
+            var strip=new MediaStrip{TraySurface=InTray,Margin=new Thickness(0,3,0,0)};
             strip.SetPlace(Place);
             strip.Configure(source,settings);
             _strips.Add(source,strip);

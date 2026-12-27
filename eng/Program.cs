@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.3.4", branch = "release/" + version, tag = "v" + version;
+const string version = "1.3.4.1", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -190,7 +190,7 @@ static void Build(string dir)
         "-p:EnableWindowsTargeting=true","-p:PublishSingleFile=true","-p:PublishTrimmed=false",
         "-p:EnableCompressionInSingleFile=true","-p:DebugType=None","-o",folder);
     string exe = Path.Combine(folder,"AudioSwitch.exe");
-    if (OperatingSystem.IsWindows() && FileVersionInfo.GetVersionInfo(exe).FileVersion!=version+".0")
+    if (OperatingSystem.IsWindows() && FileVersionInfo.GetVersionInfo(exe).FileVersion!=Version.Parse(version).ToString(4))
         throw new Exception("EXE version mismatch");
     using var stream = File.OpenRead(exe);
     var sum=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()+"  AudioSwitch.exe";

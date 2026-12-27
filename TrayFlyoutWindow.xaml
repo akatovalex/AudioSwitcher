@@ -3,8 +3,8 @@
     <Window.Resources>
         <!-- Карточка видимого приложения (перетаскивание за 3 полосы + вывод + скрыть + звезда) -->
         <DataTemplate x:Key="TrayVisibleAppTemplate">
-            <StackPanel>
             <Border x:Name="AppCard" Background="{DynamicResource SubCardBgBrush}" BorderBrush="{DynamicResource SubCardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="5,6,8,6" Margin="0,0,0,5" AllowDrop="True" DragOver="AppCard_DragOver" Drop="AppCard_Drop">
+                <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -72,9 +72,9 @@
                         <TextBlock Width="38" Margin="3,0,0,0" TextAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding PercentText}" Visibility="{Binding Path=(local:Percentage.Right), RelativeSource={RelativeSource Self}}" Grid.Column="2" Typography.NumeralAlignment="Tabular"/></Grid>
                     </StackPanel>
                 </Grid>
+                    <local:MixerPlayers/>
+                </StackPanel>
             </Border>
-                <local:MixerPlayers/>
-            </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
                     <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
@@ -84,7 +84,6 @@
 
         <!-- Карточка скрытого приложения (внутри свёрнутого блока «Скрытые») -->
         <DataTemplate x:Key="TrayHiddenAppTemplate">
-            <StackPanel>
             <Border x:Name="AppCard" Background="{DynamicResource OfflineCardBgBrush}" BorderBrush="{DynamicResource OfflineCardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9,6" Margin="0,0,0,5">
                 <StackPanel>
                     <Grid Margin="0,0,0,2">
@@ -135,10 +134,9 @@
                             <local:VolumeSlider IsMoveToPointEnabled="False" Value="{Binding SliderValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Foreground="{Binding SliderBrush}" Style="{StaticResource MinimalSliderStyle}"/>
                         </Grid>
                     <TextBlock Width="38" Margin="3,0,0,0" TextAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding PercentText}" Visibility="{Binding Path=(local:Percentage.Right), RelativeSource={RelativeSource Self}}" Grid.Column="2" Typography.NumeralAlignment="Tabular"/></Grid>
+                    <local:MixerPlayers/>
                 </StackPanel>
             </Border>
-                <local:MixerPlayers/>
-            </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
                     <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>

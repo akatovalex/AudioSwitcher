@@ -1,4 +1,4 @@
-# AudioSwitch 1.3.4
+# AudioSwitch 1.3.4.1
 
 A compact volume mixer, device switcher and media controller for Windows 10 and 11 x64. Run it from the notification area, keep a small player above your work or leave a full-height mixer on a second display.
 
@@ -97,6 +97,6 @@ Use Windows x64 with the .NET 8 SDK and Desktop Runtime. From this directory run
 .\MeasureWindows.bat
 ```
 
-Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.4\`. The other commands run optional benchmarks.
+Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.4.1\`. The other commands run optional benchmarks.
 
 Read the [release notes](RELEASE-1.3.4.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.4.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.
