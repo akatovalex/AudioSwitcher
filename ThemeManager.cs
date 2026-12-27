@@ -9,6 +9,34 @@ public static class ThemeManager
 {
     private static string _requestedMode = "Auto";
     private static bool _subscribed;
+    private static DecorationMode _trees, _lights;
+    private static System.Windows.Threading.DispatcherTimer? _decorationTimer;
+
+    public static bool DecorationEnabled(DecorationMode mode, DateTime date) => mode switch
+    {
+        DecorationMode.On => true,
+        DecorationMode.Off => false,
+        _ => (date.Month == 12 && date.Day >= 15) || (date.Month == 1 && date.Day <= 15)
+    };
+
+    public static void SetDecorations(DecorationMode trees, DecorationMode lights)
+    {
+        _trees = trees;
+        _lights = lights;
+        RefreshDecorations();
+    }
+
+    private static void RefreshDecorations()
+    {
+        var resources = Application.Current.Resources;
+        var now = DateTime.Now;
+        void Set(string key, bool value)
+        {
+            if (!Equals(resources[key], value)) resources[key] = value;
+        }
+        Set("HolidayTreesEnabled", DecorationEnabled(_trees, now));
+        Set("HolidayLightsEnabled", DecorationEnabled(_lights, now));
+    }
 
     public static event Action? ThemeChanged;
 
@@ -16,6 +44,12 @@ public static class ThemeManager
     {
         _requestedMode = NormalizeMode(mode);
         ApplyResolvedTheme();
+        if (_decorationTimer == null)
+        {
+            _decorationTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            _decorationTimer.Tick += (_, _) => RefreshDecorations();
+            _decorationTimer.Start();
+        }
 
         if (!_subscribed)
         {
@@ -38,6 +72,8 @@ public static class ThemeManager
 
     public static void Shutdown()
     {
+        _decorationTimer?.Stop();
+        _decorationTimer = null;
         if (_subscribed)
         {
             SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
@@ -163,7 +199,7 @@ public static class ThemeManager
                 break;
             }
         }
-        Application.Current.Resources["HolidayVisibility"]=_requestedMode=="NewYear"?Visibility.Visible:Visibility.Collapsed;
+        RefreshDecorations();
         ThemeChanged?.Invoke();
     }
 
@@ -354,13 +390,13 @@ public static class ThemeManager
         SetBrush("WindowBorderBrush","#285052");
         SetBrush("TopBarBgBrush","#0A1E22");
         SetBrush("PillTrackBgBrush","#132F33");
-        SetBrush("PillActiveBgBrush","#235349");
+        SetBrush("PillActiveBgBrush","#29483F");
         SetBrush("CardBgBrush","#112D30");
         SetBrush("CardBorderBrush","#234649");
-        SetBrush("CardHoverBgBrush","#193F40");
-        SetBrush("CardHoverBorderBrush","#327263");
-        SetBrush("CardActiveBgBrush","#123B35");
-        SetBrush("CardActiveBorderBrush","#30755B");
+        SetBrush("CardHoverBgBrush","#203637");
+        SetBrush("CardHoverBorderBrush","#41665C");
+        SetBrush("CardActiveBgBrush","#203630");
+        SetBrush("CardActiveBorderBrush","#3C6656");
         SetBrush("OfflineCardBgBrush","#10262A");
         SetBrush("OfflineCardBorderBrush","#1D393F");
         SetBrush("SubCardBgBrush","#10282D");
@@ -371,23 +407,23 @@ public static class ThemeManager
         SetBrush("DividerBrush","#2C474A");
         SetBrush("HoverSurfaceBrush","#204041");
         SetBrush("SliderTrackBrush","#2B4B4C");
-        SetBrush("SliderThumbFillBrush","#FFFAEE");
+        SetBrush("SliderThumbFillBrush","#DDDAD1");
         SetBrush("ScrollThumbBrush","#477275");
-        SetBrush("TextPrimaryBrush","#FFF8E9");
-        SetBrush("TextSecondaryBrush","#D5EEE7");
+        SetBrush("TextPrimaryBrush","#E9E5DB");
+        SetBrush("TextSecondaryBrush","#C7DCD6");
         SetBrush("TextMutedBrush","#A2C1BF");
         SetBrush("TextSubtleBrush","#86A8A6");
-        SetBrush("AccentBrush","#61DDB0");
+        SetBrush("AccentBrush","#76BAA0");
         SetBrush("AccentSoftBgBrush","#184A3C");
         SetBrush("AccentSoftBorderBrush","#2C715A");
-        SetBrush("AccentTextBrush","#A6F3CB");
-        SetBrush("MeterBarBrush","#6661DDB0");
-        SetBrush("CommsAccentBrush","#FF9DA6");
+        SetBrush("AccentTextBrush","#B0D8C4");
+        SetBrush("MeterBarBrush","#6676BAA0");
+        SetBrush("CommsAccentBrush","#D69CA5");
         SetBrush("CommsSoftBgBrush","#432937");
-        SetBrush("StarAccentBrush","#F0C377");
-        SetBrush("StarHoverBrush","#FFE5A5");
+        SetBrush("StarAccentBrush","#D0AF79");
+        SetBrush("StarHoverBrush","#E1C99A");
         SetBrush("DangerSoftBgBrush","#4A2432");
-        SetBrush("DangerAccentBrush","#FF8593");
+        SetBrush("DangerAccentBrush","#DF8996");
     }
 
     private static void ApplyViceCityPalette()

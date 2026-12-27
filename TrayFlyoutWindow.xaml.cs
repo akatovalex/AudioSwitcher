@@ -556,6 +556,7 @@ public partial class TrayFlyoutWindow : Window
     internal double MeasureTabHeight(double width, double limit)
     {
         bool mixer = TrayAppsPanel.Visibility == Visibility.Visible;
+        if(mixer) TrayAppStack.InvalidateMeasure();
         return ContentHeight.Measure((Border)Content, TrayBody, mixer ? TrayAppStack : TrayDeviceStack,
             mixer ? TrayAppsHeading : null, TrayMasterCard, TrayMicSection,
             width, _uiScale, 0, limit, footer: TrayFooter,
@@ -666,6 +667,12 @@ public partial class TrayFlyoutWindow : Window
             QueueResize();
     }
 
+    internal void ApplicationPlayerHeightChanged(MixerPlayers host)
+    {
+        ContentHeight.InvalidatePath(host,TrayAppStack);
+        QueueResize();
+    }
+
     private bool _resizeQueued;
 
     private void ListSizeChanged(object sender, SizeChangedEventArgs e)
@@ -677,7 +684,7 @@ public partial class TrayFlyoutWindow : Window
     {
         if (_resizeQueued || !IsVisible) return;
         _resizeQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             // Keep the guard through measurement. SizeChanged can fire synchronously.
             try { if (IsVisible) PositionNearTray(_lastAnchorRect); }

@@ -42,6 +42,8 @@ public static class SettingsStore
                 ? Math.Clamp(Math.Round(data.UiScale, 2), 0.8, 1.8)
                 : 1.2;
             data.Theme = ThemeManager.NormalizeMode(data.Theme);
+            if (!Enum.IsDefined(data.HolidayTrees)) data.HolidayTrees = DecorationMode.Auto;
+            if (!Enum.IsDefined(data.HolidayLights)) data.HolidayLights = DecorationMode.Auto;
             data.IconStyle = IconPixels.Parse(data.IconStyle).ToString();
             data.NormalizeView();
 

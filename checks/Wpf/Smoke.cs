@@ -136,12 +136,21 @@ internal static class Smoke
             settings.MiniPlayer=false;
             main.ApplyNewSettings();
         }
-        ThemeManager.SetTheme("NewYear");
-        if(!Equals(Application.Current.Resources["HolidayVisibility"],Visibility.Visible))
-            throw new InvalidOperationException("Holiday theme not active.");
+        foreach (var (date, expected) in new[] { (new DateTime(2026,12,14),false), (new DateTime(2026,12,15),true), (new DateTime(2027,1,15),true), (new DateTime(2027,1,16),false) })
+            if (ThemeManager.DecorationEnabled(DecorationMode.Auto,date)!=expected || !ThemeManager.DecorationEnabled(DecorationMode.On,date) || ThemeManager.DecorationEnabled(DecorationMode.Off,date))
+                throw new InvalidOperationException("Decoration season boundary mismatch.");
+        ThemeManager.SetDecorations(DecorationMode.On,DecorationMode.Off);
+        foreach (var theme in new[]{"NewYear","Dark","Light","Auto"})
+        {
+            ThemeManager.SetTheme(theme);
+            if (!Equals(Application.Current.Resources["HolidayTreesEnabled"],true) || !Equals(Application.Current.Resources["HolidayLightsEnabled"],false))
+                throw new InvalidOperationException("Decorations depend on theme.");
+        }
+        ThemeManager.SetDecorations(DecorationMode.Off,DecorationMode.On);
+        if (!Equals(Application.Current.Resources["HolidayTreesEnabled"],false) || !Equals(Application.Current.Resources["HolidayLightsEnabled"],true))
+            throw new InvalidOperationException("Decoration modes are not independent.");
+        ThemeManager.SetDecorations(DecorationMode.Auto,DecorationMode.Auto);
         ThemeManager.SetTheme("Dark");
-        if(!Equals(Application.Current.Resources["HolidayVisibility"],Visibility.Collapsed))
-            throw new InvalidOperationException("Decorations remain on another theme.");
         Console.WriteLine("Per-surface players, device selectors, mini widths and holiday theme verified.");
     }
 
@@ -537,6 +546,24 @@ internal static class Smoke
                 return settled;
             }
             double small=MeasureMixer("Initial mixer");
+            var playerProbe = new MixerPlayers();
+            flyout.TrayAppStack.Children.Add(playerProbe);
+            try
+            {
+                playerProbe.Children.Add(new Border { Height = 42 });
+                flyout.ApplicationPlayerHeightChanged(playerProbe);
+                double one = MeasureMixer("One embedded player");
+                if (one <= small) throw new InvalidOperationException("Tray did not grow for one player.");
+                playerProbe.Children.Add(new Border { Height = 42 });
+                flyout.ApplicationPlayerHeightChanged(playerProbe);
+                if (MeasureMixer("Two embedded players") <= one)
+                    throw new InvalidOperationException("Tray did not grow for two players.");
+                playerProbe.Children.Clear();
+                flyout.ApplicationPlayerHeightChanged(playerProbe);
+                if (MeasureMixer("Players removed") != small)
+                    throw new InvalidOperationException("Tray did not shrink after players disappeared.");
+            }
+            finally { flyout.TrayAppStack.Children.Remove(playerProbe); }
             flyout.ApplyTabLayout(TrayFlyoutMode.Audio);
             flyout.TrayActiveDevicesList.ItemsSource = Rows(7);
             double audio = flyout.MeasureTabHeight(width, 1100);

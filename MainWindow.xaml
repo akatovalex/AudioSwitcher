@@ -275,7 +275,7 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
                 <local:HolidayTrim Grid.RowSpan="2" Panel.ZIndex="50" IsHitTestVisible="False" Focusable="False"
-                                   Visibility="{DynamicResource HolidayVisibility}"/>
+                                   Trees="{DynamicResource HolidayTreesEnabled}" LightsEnabled="{DynamicResource HolidayLightsEnabled}"/>
 
                 <!-- Единая верхняя панель -->
                 <Border x:Name="TopBarBorder" Grid.Row="0" Background="Transparent" BorderBrush="Transparent" BorderThickness="0" CornerRadius="12">
@@ -685,6 +685,7 @@
                             </StackPanel>
                         </Border>
 
+                        <StackPanel x:Name="HolidayOptions" Margin="0,0,0,5"/>
                         <Grid Margin="2,1,2,4">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M2,2H10V10H2Z M14,2H22V10H14Z M2,14H10V22H2Z M14,14H22V22H14Z"/></Viewbox><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=IconLabel}" Foreground="{DynamicResource TextMutedBrush}" FontSize="11"/></StackPanel>
                             <TextBlock x:Name="IconSelectionLabel" HorizontalAlignment="Right" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>

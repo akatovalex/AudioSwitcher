@@ -254,7 +254,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
                 <local:HolidayTrim Grid.RowSpan="2" Panel.ZIndex="50" IsHitTestVisible="False" Focusable="False"
-                                   Visibility="{DynamicResource HolidayVisibility}"/>
+                                   Trees="{DynamicResource HolidayTreesEnabled}" LightsEnabled="{DynamicResource HolidayLightsEnabled}"/>
 
             <!-- ЛКМ: МИКРОФОН (сверху) -> ПРИЛОЖЕНИЯ (+ скрытые) -> ОБЩАЯ ГРОМКОСТЬ (+ Выравнивание) -> ОТКРЫТЬ / ВЫХОД -->
             <Grid x:Name="TrayBody" Grid.Row="0" Margin="11,10,11,6">

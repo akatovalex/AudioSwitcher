@@ -6,6 +6,10 @@ namespace AudioSwitch;
 // Static vector decoration. Only a resize or a theme change requires a redraw.
 public sealed class HolidayTrim : FrameworkElement
 {
+    public static readonly DependencyProperty TreesProperty = DependencyProperty.Register(nameof(Trees), typeof(bool), typeof(HolidayTrim), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty LightsEnabledProperty = DependencyProperty.Register(nameof(LightsEnabled), typeof(bool), typeof(HolidayTrim), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+    public bool Trees { get => (bool)GetValue(TreesProperty); set => SetValue(TreesProperty, value); }
+    public bool LightsEnabled { get => (bool)GetValue(LightsEnabledProperty); set => SetValue(LightsEnabledProperty, value); }
     private static SolidColorBrush Paint(string rgb)
     {
         var brush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(rgb));
@@ -24,7 +28,7 @@ public sealed class HolidayTrim : FrameworkElement
         var width=ActualWidth-28;
         int segments=Math.Max(2,(int)Math.Round(width/72));
         double span=width/segments;
-        for(int i=0;i<segments;i++)
+        for(int i=0;LightsEnabled && i<segments;i++)
         {
             double x=14+i*span;
             var cable=new StreamGeometry();
@@ -59,7 +63,10 @@ public sealed class HolidayTrim : FrameworkElement
             dc.DrawEllipse(Lights[0],null,new Point(-2,11.8),.95,.95);
             dc.Pop();
         }
-        Tree(5.5,ActualHeight-22);
-        Tree(ActualWidth-5.5,ActualHeight-22);
+        if (Trees)
+        {
+            Tree(5.5,ActualHeight-22);
+            Tree(ActualWidth-5.5,ActualHeight-22);
+        }
     }
 }

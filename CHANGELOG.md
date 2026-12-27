@@ -1,5 +1,16 @@
 # Change log
 
+## 1.3.5
+
+- Separate trees and garlands from the theme with independent Auto, On and Off modes.
+
+- Soften the New Year interface palette while retaining bright festive decorations.
+- Normalize three-component release versions before checking the executable version.
+
+- Recalculate tray mixer height after embedded application player changes.
+- Report package checksum mismatches with expected and actual values.
+- Accept three- and four-component release tags in GitHub Actions.
+
 ## 1.3.4.1
 
 - Embed application media players inside visible and hidden mixer cards in both windows.

@@ -1,4 +1,4 @@
-# AudioSwitch 1.3.4.1
+# AudioSwitch 1.3.5
 
 A compact volume mixer, device switcher and media controller for Windows 10 and 11 x64. Run it from the notification area, keep a small player above your work or leave a full-height mixer on a second display.
 
@@ -75,7 +75,7 @@ Aero is optional and off by default. Each surface remembers its setting. Start a
 
 ## Holiday theme and icon
 
-Choose **New Year** for a dark green theme with small trees and garlands. The separate **App and tray icon → Holiday tree** setting works with every theme. The ring remains the default. Raise the master volume to light the tree from the lower branches to the star. Each ten percentage points adds one light, with the star on at 91–100%. Zero volume and mute show a crossed-out speaker. The microphone indicator is unchanged. The tree follows the volume setting, so it stays still between adjustments. It updates the running window icon too. Windows can retain a pinned shortcut's original icon.
+Choose **New Year** for a dark green palette. Trees and garlands are independent of the theme; each defaults to Auto (December 15 through January 15 inclusive), with On and Off overrides. The separate **App and tray icon → Holiday tree** setting works with every theme. The ring remains the default. Raise the master volume to light the tree from the lower branches to the star. Each ten percentage points adds one light, with the star on at 91–100%. Zero volume and mute show a crossed-out speaker. The microphone indicator is unchanged. The tree follows the volume setting, so it stays still between adjustments. It updates the running window icon too. Windows can retain a pinned shortcut's original icon.
 
 ## Updates and local data
 
@@ -97,6 +97,6 @@ Use Windows x64 with the .NET 8 SDK and Desktop Runtime. From this directory run
 .\MeasureWindows.bat
 ```
 
-Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.4.1\`. The other commands run optional benchmarks.
+Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.5\`. The other commands run optional benchmarks.
 
 Read the [release notes](RELEASE-1.3.4.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.4.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.

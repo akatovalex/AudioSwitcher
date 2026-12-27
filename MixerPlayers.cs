@@ -16,6 +16,11 @@ public sealed class MixerPlayers : StackPanel
     private readonly Dictionary<MediaSession,MediaStrip> _strips=new();
     public MixerPlayers()
     {
+        SizeChanged+=(_,e)=>
+        {
+            if(e.HeightChanged && Window.GetWindow(this) is TrayFlyoutWindow tray)
+                tray.ApplicationPlayerHeightChanged(this);
+        };
         Loaded+=(_,_)=>Link();
         Unloaded+=(_,_)=>Unlink();
         IsVisibleChanged+=(_,_)=>Link();
@@ -40,11 +45,15 @@ public sealed class MixerPlayers : StackPanel
         _hub=null;
         foreach(var strip in _strips.Values)strip.Suspend(true);
         _strips.Clear();
+        bool hadPlayers=Children.Count!=0;
         Children.Clear();
+        if(hadPlayers && Window.GetWindow(this) is TrayFlyoutWindow tray)
+            tray.ApplicationPlayerHeightChanged(this);
         before?.Unregister(this);
     }
     internal void ShowPlayers(IReadOnlyList<MediaSession> sources,AppSettings settings,bool refresh)
     {
+        int previousCount=Children.Count;
         foreach(var old in _strips.Keys.Where(s=>!sources.Contains(s)).ToArray())
         {
             var view=_strips[old];
@@ -65,6 +74,8 @@ public sealed class MixerPlayers : StackPanel
             _strips.Add(source,strip);
             Children.Add(strip);
         }
+        if(previousCount!=Children.Count && Window.GetWindow(this) is TrayFlyoutWindow tray)
+            tray.ApplicationPlayerHeightChanged(this);
     }
 }
 public partial class TrayFlyoutWindow

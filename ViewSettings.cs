@@ -151,6 +151,18 @@ public partial class MainWindow
     private void BuildOptionPages()
     {
         foreach(var panel in new[]{WindowOptions,AeroOptions,PlayerOptions,GeneralLockPanel,DiagnosticOptions}) panel.Children.Clear();
+        HolidayOptions.Children.Clear();
+        var holiday = Group(HolidayOptions, L("Festive decorations", "Праздничное оформление"));
+        var modes = L("AUTO|ON|OFF", "АВТО|ВКЛ|ВЫКЛ").Split('|');
+        Segment(holiday, new Choice(L("Trees", "Ёлочки"), modes, (int)_settings.HolidayTrees, i => {
+            _settings.HolidayTrees = (DecorationMode)i;
+            ThemeManager.SetDecorations(_settings.HolidayTrees, _settings.HolidayLights);
+        }));
+        Segment(holiday, new Choice(L("Garlands", "Гирлянды"), modes, (int)_settings.HolidayLights, i => {
+            _settings.HolidayLights = (DecorationMode)i;
+            ThemeManager.SetDecorations(_settings.HolidayTrees, _settings.HolidayLights);
+        }));
+        holiday.Children.Add(Caption(L("Auto: December 15 through January 15", "Авто: с 15 декабря по 15 января"), true));
         Switch(GeneralLockPanel,LockLabel,Locked,v=>Frame.Locked=v);
         if(Locked) GeneralLockPanel.Children.Add(Caption(LockHint,true));
         BuildDiagnostics();

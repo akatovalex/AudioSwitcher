@@ -101,6 +101,7 @@ public partial class App : Application
         StartupManager.Initialize(settings);
         Loc.Instance.SetLanguage(settings.Language);
         ThemeManager.Initialize(settings.Theme);
+        ThemeManager.SetDecorations(settings.HolidayTrees, settings.HolidayLights);
 
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         _stopListener = new ManualResetEventSlim(false);

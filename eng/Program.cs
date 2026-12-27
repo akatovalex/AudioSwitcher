@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.3.4.1", branch = "release/" + version, tag = "v" + version;
+const string version = "1.3.5", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -34,8 +34,11 @@ try
     {
         if (!Regex.IsMatch(file.path, @"^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$") ||
             file.path.Split('/').Any(part => part is "." or ".." || part.Equals(".git",StringComparison.OrdinalIgnoreCase)) ||
-            Hash(Source(file)) != file.hash)
-            throw new InvalidDataException("Check package file " + file.path);
+            !File.Exists(Source(file)))
+            throw new InvalidDataException("Invalid or missing package path: " + Source(file));
+        var actual = Hash(Source(file));
+        if (actual != file.hash)
+            throw new InvalidDataException($"Package checksum mismatch: {Source(file)}; expected={file.hash}; actual={actual}");
     }
     string Git(string dir, params string[] cmd) => Run(dir,"git",["--no-pager",..cmd],true);
     string remote = Git(repo, "remote","get-url","--push","origin");
@@ -190,7 +193,7 @@ static void Build(string dir)
         "-p:EnableWindowsTargeting=true","-p:PublishSingleFile=true","-p:PublishTrimmed=false",
         "-p:EnableCompressionInSingleFile=true","-p:DebugType=None","-o",folder);
     string exe = Path.Combine(folder,"AudioSwitch.exe");
-    if (OperatingSystem.IsWindows() && FileVersionInfo.GetVersionInfo(exe).FileVersion!=Version.Parse(version).ToString(4))
+    if (OperatingSystem.IsWindows() && FileVersionInfo.GetVersionInfo(exe).FileVersion!=Version.Parse(version + (version.Split('.').Length == 3 ? ".0" : "")).ToString(4))
         throw new Exception("EXE version mismatch");
     using var stream = File.OpenRead(exe);
     var sum=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()+"  AudioSwitch.exe";

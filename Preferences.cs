@@ -46,8 +46,12 @@ public sealed class SavedDisplay
         min + (int)Math.Round(Math.Clamp(double.IsFinite(fraction) ? fraction : 0,0,1)*Math.Max(0,range));
 }
 
+public enum DecorationMode { Auto, On, Off }
+
 public sealed partial class AppSettings
 {
+    public DecorationMode HolidayTrees { get; set; }
+    public DecorationMode HolidayLights { get; set; }
     public bool? LaunchOnLogin { get; set; }
     public bool UnifiedScale { get; set; } = true;
     public bool ScaleByDisplay { get; set; }
