@@ -29,6 +29,13 @@ public partial class MainWindow
                 node=node is Visual?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
             }
             if(chain.OfType<FrameworkElement>().Any(x=>x.DataContext is AudioDeviceInfo)) return;
+            var row=chain.OfType<MixerPlayers>().FirstOrDefault();
+            var specific=chain.OfType<MediaStrip>().FirstOrDefault();
+            if(specific!=null)strip=specific;
+            bool appRow=row!=null || chain.OfType<FrameworkElement>().Any(x=>x.DataContext is AppSessionVm);
+            var appPlace=fromTray?PlayerPlace.TrayApps:PlayerPlace.Apps;
+            var place=appRow?appPlace:strip.Place;
+            var profile=_settings.Layout(place);
             bool In(DependencyObject v)=>chain.Contains(v);
             bool seek=In(strip.SeekSpace);
             bool volume=!seek && (chain.Any(x=>x is VolumeSlider)||In(mic)||(!In(strip)&&In(target))||
@@ -59,6 +66,7 @@ public partial class MainWindow
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{
                     _settingsPopupClosedAt=DateTime.MinValue;
+                    if(index==5)EditLayout(place);
                     OpenSettings(tray?.TrayFooter??(FrameworkElement)TopBarBorder);
                     ((RadioButton)PageButtons.Children[index]).IsChecked=true;
                 });
@@ -89,10 +97,10 @@ public partial class MainWindow
                 else
                 {
                     Toggle(Loc.Instance.ScrollMediaTitle,_settings.ScrollMediaTitle,v=>_settings.ScrollMediaTitle=v);
-                    Toggle(Loc.Instance.TitleAboveControls,_settings.TitleAbove(mini),v=>{
-                        if(mini)_settings.MiniTitleAbove=v; else _settings.StandardTitleAbove=v;});
+                    Toggle(Loc.Instance.TitleAboveControls,profile.Above,v=>profile.Above=v);
+                    Toggle(InlineArtistLabel,profile.OneLine,v=>profile.OneLine=v);
                     if(mini) Select(HeightChoice(),true);
-                    Toggle(L("Show playback controls","Показывать управление медиа"),_settings.MediaCommands,v=>_settings.MediaCommands=v);
+
                 }
             }
             else if(volume)
@@ -115,6 +123,7 @@ public partial class MainWindow
                 Toggle(L("Always on top","Поверх остальных окон"),_settings.AlwaysOnTop,v=>_settings.AlwaysOnTop=v);
                 Add(menu,ResetTitle,ResetSize,null,!Locked&&IsVisible);
                 Select(SizeChoice(Frame),true);
+                if(mini)Select(MiniWidthChoice(),true);
                 Select(AlignChoice(),true);
                 if(mini) Select(HeightChoice(),true);
                 Toggle(GlassTitle,_settings.Glass(mode).Enabled,b=>_settings.Glass(mode).Enabled=b);
@@ -134,6 +143,18 @@ public partial class MainWindow
                     TabsChoice(fromTray).Title,()=>TabsChoice(fromTray).Set(0));
                 hidden.IsEnabled=hidden.Items.Count>0;
                 Add(menu,Loc.Instance.GeneralTab,()=>Preferences(0));
+            }
+            bool mixer=fromTray?tray!.LastMode==TrayFlyoutMode.Mixer:!_miniActive && TabMixer.IsChecked==true;
+            if(!In(nav) && (mini || mixer || (fromTray?tray!.LastMode==TrayFlyoutMode.Audio:TabOutput.IsChecked==true)))
+            {
+                if(!appRow)Toggle(HidePlayerLabel,profile.Hidden,v=>profile.Hidden=v);
+                if(mixer)
+                {
+                    var perApp=_settings.Layout(appPlace);
+                    Toggle(HideRowPlayersLabel,perApp.Hidden,v=>perApp.Hidden=v);
+                    if(appRow)page=5;
+                }
+                if(In(target) || In(mic))Toggle(ProviderLabel,_settings.HideProvider,v=>_settings.HideProvider=v);
             }
             if((fromTray || _settings.DeviceMenu) && AudioManager.IsValidEndpointId(device))
             {

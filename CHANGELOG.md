@@ -1,5 +1,13 @@
 # Change log
 
+## 1.3.4
+
+- Keep independent repeat loops alive while the panels are hidden. Restore the active full or mini mode on a tray middle-click.
+- Attach Windows media sessions to matching application rows. Add independent layouts and visibility in eight locations.
+- Offer three mini widths, larger transport controls, a second artist line and an aligned loudness button.
+- Add device selectors and provider labels. Keep the microphone accessible by scrolling in a short mixer. Separate adjacent tab highlights.
+- Add the New Year theme and the optional ten-step Holiday tree icon.
+
 ## 1.3.3
 
 - Separate main and mini sizing, locks and per-display width. Add horizontal stretching, independent artwork sizes and timeline layouts.

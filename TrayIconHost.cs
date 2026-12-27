@@ -124,6 +124,7 @@ public sealed class TrayIconHost : IDisposable
 
         int clamped = Math.Clamp(volumePercent, 0, 100);
         bool effMuted = isMuted || clamped <= 0;
+        if(kind==IconKind.Tree)clamped=10*IconPixels.TreeStage(clamped,effMuted);
 
         bool iconChanged = _lastStyle != kind || _lastIconVolume != clamped
                            || _lastIconMuted != effMuted

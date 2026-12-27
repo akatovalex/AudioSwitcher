@@ -46,7 +46,7 @@ public static class ThemeManager
     }
 
     public static string NormalizeMode(string? mode) =>
-        mode is "Auto" or "Dynamic" or "Dark" or "Light" or "ViceCity" ? mode : "Auto";
+        mode is "Auto" or "Dynamic" or "Dark" or "Light" or "ViceCity" or "NewYear" ? mode : "Auto";
 
     public static Brush GetBrush(string key) =>
         Application.Current.Resources[key] as Brush ?? Brushes.Transparent;
@@ -122,6 +122,9 @@ public static class ThemeManager
             case "Light":
                 ApplyLightPalette();
                 break;
+            case "NewYear":
+                ApplyNewYearPalette();
+                break;
             case "ViceCity":
                 ApplyViceCityPalette();
                 break;
@@ -160,6 +163,7 @@ public static class ThemeManager
                 break;
             }
         }
+        Application.Current.Resources["HolidayVisibility"]=_requestedMode=="NewYear"?Visibility.Visible:Visibility.Collapsed;
         ThemeChanged?.Invoke();
     }
 
@@ -341,6 +345,49 @@ public static class ThemeManager
 
         SetBrush("DangerSoftBgBrush", "#FEE2E2");
         SetBrush("DangerAccentBrush", "#DC2626");
+    }
+
+    private static void ApplyNewYearPalette()
+    {
+        ApplyDarkPalette();
+        SetBrush("WindowBgBrush","#0A1E22");
+        SetBrush("WindowBorderBrush","#285052");
+        SetBrush("TopBarBgBrush","#0A1E22");
+        SetBrush("PillTrackBgBrush","#132F33");
+        SetBrush("PillActiveBgBrush","#235349");
+        SetBrush("CardBgBrush","#112D30");
+        SetBrush("CardBorderBrush","#234649");
+        SetBrush("CardHoverBgBrush","#193F40");
+        SetBrush("CardHoverBorderBrush","#327263");
+        SetBrush("CardActiveBgBrush","#123B35");
+        SetBrush("CardActiveBorderBrush","#30755B");
+        SetBrush("OfflineCardBgBrush","#10262A");
+        SetBrush("OfflineCardBorderBrush","#1D393F");
+        SetBrush("SubCardBgBrush","#10282D");
+        SetBrush("SubCardBorderBrush","#1C393D");
+        SetBrush("PopupBgBrush","#10282D");
+        SetBrush("PopupBorderBrush","#315558");
+        SetBrush("BadgeBgBrush","#233B3F");
+        SetBrush("DividerBrush","#2C474A");
+        SetBrush("HoverSurfaceBrush","#204041");
+        SetBrush("SliderTrackBrush","#2B4B4C");
+        SetBrush("SliderThumbFillBrush","#FFFAEE");
+        SetBrush("ScrollThumbBrush","#477275");
+        SetBrush("TextPrimaryBrush","#FFF8E9");
+        SetBrush("TextSecondaryBrush","#D5EEE7");
+        SetBrush("TextMutedBrush","#A2C1BF");
+        SetBrush("TextSubtleBrush","#86A8A6");
+        SetBrush("AccentBrush","#61DDB0");
+        SetBrush("AccentSoftBgBrush","#184A3C");
+        SetBrush("AccentSoftBorderBrush","#2C715A");
+        SetBrush("AccentTextBrush","#A6F3CB");
+        SetBrush("MeterBarBrush","#6661DDB0");
+        SetBrush("CommsAccentBrush","#FF9DA6");
+        SetBrush("CommsSoftBgBrush","#432937");
+        SetBrush("StarAccentBrush","#F0C377");
+        SetBrush("StarHoverBrush","#FFE5A5");
+        SetBrush("DangerSoftBgBrush","#4A2432");
+        SetBrush("DangerAccentBrush","#FF8593");
     }
 
     private static void ApplyViceCityPalette()

@@ -39,6 +39,20 @@ public partial class MediaStrip : UserControl
     private static readonly Geometry Both = Glyph("M0,0L9,6L0,12Z M11,0H13V12H11Z M15,0H17V12H15Z");
     private static Geometry Glyph(string path) { var g = Geometry.Parse(path); g.Freeze(); return g; }
     private MediaSession? _source;
+    internal PlayerPlace Place {get;private set;}
+    internal bool IsAppPlayer=>Place is PlayerPlace.Apps or PlayerPlace.TrayApps;
+    private PlayerLayout? Profile=>_options?.Layout(Place);
+    private bool _large;
+    internal void SetPlace(PlayerPlace place)
+    {
+        Place=place;
+        SourceKey.Visibility=IsAppPlayer?Visibility.Collapsed:Visibility.Visible;
+        if(_options!=null)
+        {
+            Visibility=_options.PlayerVisible(place)?Visibility.Visible:Visibility.Collapsed;
+            ShowCaption();
+        }
+    }
     private bool _connected;
     private bool _art, _hasMedia, _compact;
     private FrameworkElement? _action;
@@ -81,7 +95,7 @@ public partial class MediaStrip : UserControl
         bool above=Grid.GetRow(Commands)==1;
         double size=s.Cover(SurfaceKind);
         bool wide=s.WideSeek(SurfaceKind);
-        double height=ViewPolicy.Height(_compact,_hasMedia,_atEdge,art,above,seek,s,SurfaceKind);
+        double height=ViewPolicy.Height(_compact,_hasMedia,_atEdge,art,above,seek,s,SurfaceKind,Profile,_large);
         // Reserve space without creating a fake session or detaching the media observer.
         Surface.Visibility=show ? Visibility.Visible : Visibility.Hidden;
         Commands.IsEnabled=!idle;
@@ -95,16 +109,22 @@ public partial class MediaStrip : UserControl
         double inset=art?size+8:0;
         double pad=wide && art?Math.Max(0,(size-Surface.Height)/2):0;
         MediaRows.Margin=new Thickness(wide?0:inset,0,0,0);
-        Commands.MaxWidth=_compact && !above && !idle ? (art?Math.Max(83,156-size):139) :
-            _compact && art?Math.Max(110,183-size):165;
+        double space=ActualWidth>0?ActualWidth:(_compact?222:306);
+        double actionWidth=_action!=null && _actionAvailable ? _action.Width+_actionMargin.Left+_actionMargin.Right:0;
+        double max=space-inset-actionWidth-(above || idle?0:(_compact?31:52));
+        Commands.MaxWidth=Math.Clamp(max,76,_large?226:_compact?154:182);
+        Surface.Margin=new Thickness(wide?inset:0,pad,actionWidth,pad);
         if (_action==null) return;
         var margin=_actionMargin;
-        bool hasAction=_actionAvailable && (!s.MediaCommands || show);
+        bool hasAction=_actionAvailable && (!s.PlayerVisible(Place) || show);
         _action.Visibility=hasAction?Visibility.Visible:Visibility.Collapsed;
-        double reserved=hasAction?_action.Width+margin.Left+margin.Right:0;
-        Surface.Margin=new Thickness(wide?inset:0,pad,reserved,pad);
         if (Visibility==Visibility.Visible)
-            margin.Top=Math.Max(0,(height-(seek?SeekSpace.Height:0)-_action.Height)/2);
+        {
+            // Center loudness on the transport row even when the text uses two lines.
+            double caption=above?Surface.Height-ControlsRow.Height.Value:0;
+            double content=height-(seek?SeekSpace.Height:0);
+            margin.Top=Math.Max(0,(content+caption-_action.Height)/2);
+        }
         if (_action.Margin!=margin) _action.Margin=margin;
     }
 
@@ -117,6 +137,7 @@ public partial class MediaStrip : UserControl
         SeekBar.GotMouseCapture+=(_,_)=>_seekRevision=_source?.Revision ?? -1;
         IsVisibleChanged += (_, _) => Connect();
         Loaded += (_, _) => Connect();
+        SizeChanged+=(_,e)=>{if(e.WidthChanged)ShowCaption();};
         Unloaded += (_, _) => Disconnect();
     }
 
@@ -131,8 +152,8 @@ public partial class MediaStrip : UserControl
         });
         source.SyncRepeat(this);
         UpdateArtwork(_art ? (Artwork.Background as ImageBrush)?.ImageSource : null,FallbackLogo.Source);
-        if (!settings.MediaSeek || !settings.MediaCommands) ResetSource();
-        Visibility = settings.MediaCommands ? Visibility.Visible : Visibility.Collapsed;
+        if (!settings.MediaSeek || !settings.PlayerVisible(Place)) ResetSource();
+        Visibility = settings.PlayerVisible(Place) ? Visibility.Visible : Visibility.Collapsed;
         Connect();
         if (_connected) source.SetArtwork(_art);
         ShowCaption();
@@ -162,11 +183,8 @@ public partial class MediaStrip : UserControl
     internal void Compact(bool enabled)
     {
         _compact=enabled;
-        foreach (Button key in TransportKeys.Children)
-        {
-            key.Width=(key==Toggle ? 36 : 32) - (enabled ? 6 : 0);
-            key.Height=enabled ? 26 : 30;
-        }
+        if(!IsAppPlayer && enabled)SetPlace(TraySurface?PlayerPlace.TrayMini:PlayerPlace.Mini);
+        else if(!enabled && Place is PlayerPlace.Mini or PlayerPlace.TrayMini)SetPlace(TraySurface?PlayerPlace.TrayMixer:PlayerPlace.Mixer);
         ShowCaption();
         RefreshOverlay();
         Marquee();
@@ -175,8 +193,15 @@ public partial class MediaStrip : UserControl
     private void ShowCaption()
     {
         bool title=TitleText.Text.Length!=0, artist=ArtistText.Text.Length!=0;
-        bool above=_hasMedia && (title || artist) && _options?.TitleAbove(_compact)==true;
-        bool inline=_compact || above;
+        bool above=_hasMedia && (title || artist) && Profile?.Above==true;
+        bool inline=Profile?.OneLine==true;
+        bool large=_options?.LargeTransport==true && ActualWidth>=(above?270:339);
+        _large=large;
+        foreach(Button key in TransportKeys.Children)
+        {
+            key.Width=(key==Toggle?36:32)+(large?8:_compact?-6:0);
+            key.Height=large?36:_compact?26:30;
+        }
         TitleLine.Orientation=inline ? Orientation.Horizontal : Orientation.Vertical;
         TitleText.Visibility=title ? Visibility.Visible : Visibility.Collapsed;
         ArtistText.Visibility=artist ? Visibility.Visible : Visibility.Collapsed;
@@ -185,8 +210,8 @@ public partial class MediaStrip : UserControl
             title ? TitleText.Text : artist ? ArtistText.Text : null;
 
         bool centered=_compact && !_hasMedia;
-        Surface.Height=above ? (_compact ? 48 : 52) : (_compact ? 34 : 42);
-        ControlsRow.Height=new GridLength(above ? (_compact ? 29 : 33) : 0);
+        Surface.Height=PlayerMetrics.Row(_compact,above,inline || !_hasMedia,large);
+        ControlsRow.Height=new GridLength(above ? PlayerMetrics.Controls(_compact,large) : 0);
         Grid.SetRow(Commands,above ? 1 : 0);
         Grid.SetColumn(Commands,centered ? 0 : above ? 1 : 2);
         Grid.SetColumnSpan(Commands,centered ? 3 : 1);
@@ -232,7 +257,7 @@ public partial class MediaStrip : UserControl
     }
 }
 
-// One session subscription for both windows, only while transport controls are visible.
+// A shared registry supplies the global player and independent app views.
 internal sealed partial class MediaSession : IDisposable
 {
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
@@ -250,12 +275,19 @@ internal sealed partial class MediaSession : IDisposable
         if (_disposed || !_views.Add(view)) return;
         SetArtwork(art);
         Publish();
-        if (_views.Count == 1) Start(++_generation);
+        if(_views.Count!=1)return;
+        if(_fixed!=null)ConnectFixed(_fixed);
+        else if(_manager==null)EnsureManager();
+        else
+        {
+            Reconcile();
+            RefreshMetadata();
+        }
     }
 
     internal void Detach(MediaStrip view)
     {
-        if (_views.Remove(view) && _views.Count == 0) Stop();
+        if (_views.Remove(view) && _views.Count == 0) ReleaseIfIdle();
     }
 
     internal void SetArtwork(bool value)
@@ -296,6 +328,7 @@ internal sealed partial class MediaSession : IDisposable
             Reconcile();
         }
         catch(Exception ex){Diagnostics.Log.Write("Connect media manager",ex);}
+        finally{if(generation==_generation)_connecting=false;}
     }
 
     private void Post(Action action)
@@ -322,7 +355,6 @@ internal sealed partial class MediaSession : IDisposable
         Revision++;
         if (_session != null)
         {
-            StopLoop();
             try { _session.MediaPropertiesChanged -= PropertiesChanged; } catch (Exception) { }
         }
         _session = null;
@@ -398,6 +430,7 @@ internal sealed partial class MediaSession : IDisposable
     private void Stop()
     {
         ++_generation;
+        _connecting=false;
         ReleaseSources();
         Unbind();
         _icon=null;
@@ -406,5 +439,13 @@ internal sealed partial class MediaSession : IDisposable
         _manager = null;
     }
 
-    public void Dispose() { _disposed = true; _views.Clear(); Stop(); }
+    public void Dispose()
+    {
+        if(_disposed)return;
+        _disposed=true;
+        foreach(var target in _loops.Keys.ToArray())EndLoop(target);
+        foreach(var channel in _channels.Values)channel.Dispose();
+        _rows.Clear();_channels.Clear();_views.Clear();
+        Stop();
+    }
 }

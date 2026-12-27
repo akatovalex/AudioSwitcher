@@ -44,7 +44,7 @@ public sealed partial class AppSettings
     public bool MainWideSeek {get;set;}=true;
     public bool TrayWideSeek {get;set;}=true;
     public bool MiniWideSeek {get;set;}=true;
-    public bool AllowSeekRepeat {get;set;}
+    public bool AllowSeekRepeat {get;set;}=true;
     public TimelineColor SeekColor {get;set;}
     public bool LogErrors {get;set;}
     public bool DetailedDiagnostics {get;set;}

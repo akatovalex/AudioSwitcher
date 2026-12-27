@@ -1,4 +1,4 @@
-# AudioSwitch 1.3.3
+# AudioSwitch 1.3.4
 
 A compact volume mixer, device switcher and media controller for Windows 10 and 11 x64. Run it from the notification area, keep a small player above your work or leave a full-height mixer on a second display.
 
@@ -23,9 +23,9 @@ The source kit includes illustrative screenshots from 1.3.1. Windows release pre
 | --- | --- |
 | Left-click the tray icon | Toggle the tray panel. It remembers the selected tab by default. |
 | Right-click the tray icon | Show the quick output menu. Switch this off to go directly to Audio. |
-| Middle-click the tray icon | Open the main window. |
+| Middle-click the tray icon | Bring the desktop window forward in its last full or mini mode. |
 | Roll the wheel over the tray icon | Adjust the master level in 2% steps. |
-| Middle-click inside the window | Switch between full and mini views when geometry is unlocked. |
+| Middle-click inside the window | Switch between full and mini views even with position and size locked. |
 | Choose Mini inside the tray | Open playback inside that panel, leaving the main window in place. |
 | Drag a free area or the grip on a row | Move the window or reorder a list. |
 | Right-click a tab, volume, cover, title or timeline | Change an option for that part or open its settings page. |
@@ -33,15 +33,21 @@ The source kit includes illustrative screenshots from 1.3.1. Windows release pre
 
 Favorite and hidden applications keep their order. Unavailable devices appear in the disconnected section even when favorited. Enable the device context menu to open Windows settings from a compatible endpoint. Some drivers do not expose loudness correction. The taskbar jump list needs jump lists enabled in Windows.
 
+In Mixer, select the list and chevron next to the volume controls to switch your speakers or microphone. You can turn these two selectors off together, independently for the desktop and tray. In a short desktop window, scroll the app list to reach the microphone. The master control stays in view. Device providers appear in a secondary color and can be hidden. Hover over a name to read it in full.
+
 ## Set up a player
 
 Start a media session in an application that publishes Windows media controls. The title and muted artist text can sit above the buttons or alongside them. Long titles pause for five seconds and scroll in one direction. Turn scrolling off for static text. Hover over the cover for the full title. With no artwork, the browser or player icon appears at 16 × 16 logical pixels, centered in the reserved area. If Windows cannot supply an icon the area stays empty. It disappears without media.
 
+Open **Player layout** in settings. Pick **Window** or **Tray**, then **Mixer**, **Audio**, **Mini** or **Apps**. Each has its own visibility, title placement and artist line. New layouts start with two lines above the controls. Right-click a player to change its layout or hide it. To bring it back use settings. The Apps option changes all app players on that surface together. The global media controls switch takes priority.
+
 The mini cover starts at 60 logical pixels (44–72). Main and tray artwork start at 40 (32–72). Right-click the cover to resize it. The seek row spans the card by default. Choose the shorter version beside the artwork separately for each view. Hover to see the clocks and point at the bar to preview a time. The elapsed section and handle can use neutral gray, scarlet (#FF0033) or your theme.
 
-Use the source button to pin one available session. Automatic selection follows newly playing sources and remembers the last paused session. The transport sends commands directly to the selected player. Visible players periodically refresh media state. Hiding all views releases the subscriptions. Windows and browsers can still suspend or close sessions.
+Use the source button to pin a Windows media session. Automatic selection follows newly playing sources and remembers the last paused session. When multiple sessions share an application ID, the source menu requests their titles. Each app row can also have its own players. These controls send commands directly to their sessions. They never switch to a global media key when a session disappears.
 
-Repeat first uses the player’s native control. For players without it, optionally enable rewind in player preferences. This fallback needs an active player view and a seekable timeline. It seeks just before the end and may miss the transition on a slow player. Live streams may have neither control.
+Windows determines which sessions are available. If a browser exposes only one, AudioSwitch cannot address individual tabs separately. Some apps use IDs that cannot be matched to the executable shown by the audio mixer. Use the main source menu in that case.
+
+**Repeat** starts off for each track. Click it to use the player's native repeat or, on a seekable source without that control, return to the beginning near the end. The fallback is available by default for new preferences. An existing disabled preference stays off. You can have multiple loops active. Hiding the window, switching tabs or hiding a player leaves the requested loops running while AudioSwitch is in the tray. Pausing does not force a restart. Changing track, ending the session, turning off the fallback or exiting AudioSwitch ends its fallback loop. Native repeat belongs to the source player. The fallback may miss a transition or skip a fraction of a second and cannot revive a suspended browser tab.
 
 | Without media | What happens |
 | --- | --- |
@@ -51,6 +57,8 @@ Repeat first uses the player’s native control. For players without it, optiona
 | With controls | Keep its height and show inactive transport buttons. |
 
 An explicitly resized, snapped or locked window can retain its outer dimensions. Reset size to return to automatic sizing. The volume percentage can be above the rail, beside it or hidden, independently for the main window, tray and mini view. Both mini surfaces use the mini preferences.
+
+Choose **Compact**, **Medium** or **Like tray** for the desktop mini player. Its inner widths are 248, 300 and 350 logical pixels before scaling. Dragging the frame wider leaves the controls at tray width unless stretching is enabled. Larger playback buttons are optional and depend on available space. Loudness correction sits on the right of the playback controls where the driver supports it.
 
 ## Arrange the window
 
@@ -65,7 +73,9 @@ An explicitly resized, snapped or locked window can retain its outer dimensions.
 
 Aero is optional and off by default. Each surface remembers its setting. Start at 70% opacity and hover to restore full opacity. Control opacity starts at 90% and can be adjusted separately for each view. The tray uses no blur. The desktop window requests a system backdrop on supported Windows 11 builds. Windows chooses blur strength. Without blur the entire desktop window fades, with a 55% minimum to keep text visible. Reduced load skips blur. High contrast disables the effect. The tray's Mini tab uses the mini opacity without blur.
 
-The tray icon still reflects the volume and microphone. The taskbar uses a static icon. Dynamic taskbar experiments live in the separate Windows measurement tool.
+## Holiday theme and icon
+
+Choose **New Year** for a dark green theme with small trees and garlands. The separate **App and tray icon → Holiday tree** setting works with every theme. The ring remains the default. Raise the master volume to light the tree from the lower branches to the star. Each ten percentage points adds one light, with the star on at 91–100%. Zero volume and mute show a crossed-out speaker. The microphone indicator is unchanged. The tree follows the volume setting, so it stays still between adjustments. It updates the running window icon too. Windows can retain a pinned shortcut's original icon.
 
 ## Updates and local data
 
@@ -87,6 +97,6 @@ Use Windows x64 with the .NET 8 SDK and Desktop Runtime. From this directory run
 .\MeasureWindows.bat
 ```
 
-Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.3\`. The other commands run optional benchmarks.
+Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.4\`. The other commands run optional benchmarks.
 
-Read the [release notes](RELEASE-1.3.3.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.3.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.
+Read the [release notes](RELEASE-1.3.4.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.4.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.

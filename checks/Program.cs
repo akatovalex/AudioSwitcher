@@ -140,7 +140,7 @@ Check(Before("TrayMicSection","TrayHiddenAppsExpander") && Before("TrayHiddenApp
     && Before("TrayAppsList","TrayMasterCard"),"Tray mixer order");
 Check(Before("NavMixer","NavAudio") && Before("NavAudio","NavMicrophones"),"Tray tab order");
 var themes = main.Descendants().Where(e=>e.Attribute("GroupName")?.Value=="ThemeMode").ToArray();
-Check(themes.Length==5 && themes.All(e=>e.Attribute("MouseEnter")==null && e.Attribute("MouseLeave")==null &&
+Check(themes.Length==6 && themes.All(e=>e.Attribute("MouseEnter")==null && e.Attribute("MouseLeave")==null &&
     e.Attribute("Checked")?.Value=="Theme_Checked"), "Apply themes only on selection");
 Check(settings.IconStyle=="Ring" && IconPixels.Parse(null)==IconKind.Ring && IconPixels.Parse("42")==IconKind.Ring,"Icon fallback");
 for (int i=-1;i<=101;i++)
@@ -172,7 +172,7 @@ foreach(var key in options)
 Check(Find(tray,"TrayFooter").Descendants().Any(e=>e.Attribute("Click")?.Value=="TraySettings_Click" &&
     e.Attributes().Any(a=>a.Name.LocalName=="Grid.Column" && a.Value=="1")), "Tray settings after tabs");
 Check(Find(tray,"TrayBody").Descendants().Contains(Find(tray,"DeviceScroll")), "Shared endpoint cards");
-Check(Find(tray,"TrayMicHeading")!=null && Find(main,"MainMicHeading")!=null,"Conditional mic label");
+Check(new[]{Find(tray,"TrayMicHeading"), Find(main,"MainMicHeading"), Find(tray,"TrayAppsHeading"), Find(main,"AppsHeading")}.All(e=>(string?)e.Attribute("Visibility")=="Collapsed"),"Mixer headings collapsed");
 Check(Loc.Instance.CloseTrayTooltip=="Закрыть (в трей)" && Loc.Instance.CloseTooltip=="Закрыть","Close labels");
 foreach(var xml in new[]{main,tray})
 {
@@ -220,15 +220,15 @@ Check(titleTrack.Parent==Find(strip,"TitleClip") && titleTrack.Parent!.Name.Loca
     Find(strip,"TitleLine").Parent==titleTrack && Find(strip,"TitleRepeat").Parent==titleTrack &&
     titleTrack.Descendants().Contains(Find(strip,"TitleOffset")), "Both title copies move together inside a stationary viewport");
 Check(Find(strip,"Artwork").Attribute("ToolTip")!.Value.Contains("TitleClip"),"Title on cover");
-Check(Find(main,"MiniOptions").Elements().Count(e=>e.Name.LocalName=="CheckBox")==3 &&
+Check(Find(main,"MiniOptions").Elements().Count(e=>e.Name.LocalName=="CheckBox")==2 &&
     Find(main,"MiniOptions").Descendants().Contains(Find(main,"MiniSignalMeterCheck")) &&
-    Find(main,"StandardOptions").Descendants().Contains(Find(main,"StandardTitleAboveCheck")) &&
+    Find(main,"PlayerLayoutsPanel").Name.LocalName=="StackPanel" && File.ReadAllText("PlayerPanel.cs").Contains("TitleAboveControls") &&
     Find(main,"TransportOptions").Descendants().Contains(Find(main,"ScrollMediaTitleCheck")),"Grouped playback options");
 Check(Find(main,"MediaButtons").Parent!.Name.LocalName=="Grid" && Find(tray,"TrayMedia").Parent!.Name.LocalName=="Grid" &&
     Find(strip,"SeekSpace").Parent==Find(strip,"Surface").Parent && Find(strip,"SeekSpace").Attribute("Margin")==null,
     "Loudness does not reserve space beside the timeline");
 var fresh=JsonSerializer.Deserialize<AppSettings>("""{"MediaCommands":true,"MiniShowDeviceName":true}""")!;
-Check(fresh.ScrollMediaTitle && fresh.MiniSignalMeter && fresh.TitleAbove(true) && !fresh.TitleAbove(false),"New media defaults on upgrade");
+Check(fresh.ScrollMediaTitle && fresh.MiniSignalMeter && Enum.GetValues<PlayerPlace>().All(place=>fresh.Layout(place).Above && !fresh.Layout(place).OneLine),"New media defaults on upgrade");
 foreach(bool globalMeter in new[]{false,true})
 foreach(bool miniMeter in new[]{false,true})
 foreach(bool highlight in new[]{false,true})
@@ -557,7 +557,7 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
 // 1.3.3 migration, layout, media arbitration and optional local diagnostics.
 {
     var pref=new AppSettings();
-    Check(pref.UiScale==1.2 && !pref.LogErrors && !pref.DetailedDiagnostics && !pref.AllowSeekRepeat &&
+    Check(pref.UiScale==1.2 && !pref.LogErrors && !pref.DetailedDiagnostics && pref.AllowSeekRepeat &&
         !pref.DesktopFrame.Stretch && !pref.PlayerFrame.Stretch && pref.SeekColor==TimelineColor.Neutral,
         "New installations use conservative media defaults");
     var oldView=JsonSerializer.Deserialize<AppSettings>("""{"UiScale":1,"GeometryLocked":true,"LimitGrowth":true,"CoverSize":52}""")!;
@@ -649,6 +649,96 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
     }
     finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}
 }
+{
+    var player=new AppSettings();
+    Check(player.AllowSeekRepeat && !player.LargeTransport && player.MixerSelectors && player.TraySelectors,
+        "Repeat availability and mixer controls");
+    Check(!JsonSerializer.Deserialize<AppSettings>("""{"AllowSeekRepeat":false}""")!.AllowSeekRepeat,
+        "Respect an explicit repeat opt-out");
+    foreach(var place in Enum.GetValues<PlayerPlace>())
+    {
+        var profile=player.Layout(place);
+        Check(profile.Above && !profile.OneLine && !profile.Hidden,"Default two-line title above playback buttons");
+        profile.Hidden=true;
+        Check(Enum.GetValues<PlayerPlace>().All(other=>player.PlayerVisible(other)==(place!=other)),"Separate player visibility");
+        profile.Hidden=false;
+        foreach(bool top in new[]{false,true})
+        foreach(bool inline in new[]{false,true})
+        {
+            profile.Above=top;profile.OneLine=inline;
+            var restored=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(player))!;
+            Check(restored.Layout(place).OneLine==inline && restored.Layout(place).Above==top,"Independent artist and placement choices");
+            foreach(bool mini in new[]{true,false})
+            foreach(bool large in new[]{true,false})
+            {
+                double h=PlayerMetrics.Row(mini,top,inline,large);
+                Check(h>=(inline?16:32)+(top?PlayerMetrics.Controls(mini,large):0),"Control and text height");
+            }
+        }
+    }
+    player.MediaCommands=false;
+    Check(Enum.GetValues<PlayerPlace>().All(p=>!player.PlayerVisible(p)),"Global media switch overrides each specific choice");
+    foreach(var width in Enum.GetValues<PlayerWidthPreset>())
+    {
+        player.MiniWidthPreset=width;
+        Check(player.MiniInnerWidth==(width==PlayerWidthPreset.Compact?248:width==PlayerWidthPreset.Medium?300:350),
+            "Presets never go below the original player width");
+    }
+    Check(EndpointName.Split("Speakers (Realtek(R) Audio)")==("Speakers","Realtek(R) Audio"),"Nested provider");
+    Check(EndpointName.Split("Динамики (Realtek® Audio)")==("Динамики","Realtek® Audio"),"Unicode registration mark");
+    Check(EndpointName.Split("Speakers – Realtek® Audio")==("Speakers","Realtek® Audio"),"Provider without parentheses");
+    Check(EndpointName.Split("Realtek® Audio")==("Realtek® Audio",""),"Preserve a standalone name");
+    Check(EndpointName.Split("USB (2) (DAC (USB))")==("USB (2)","DAC (USB)"),"Keep the endpoint suffix");
+    Check(MediaIdentity.Matches("msedge","Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App") &&
+          MediaIdentity.Matches("msedge","MSEdge") && MediaIdentity.Matches("chrome","Google.Chrome") &&
+          MediaIdentity.Matches("spotify","SpotifyAB.SpotifyMusic_123!Spotify"),"Browser and desktop media IDs");
+    Check(!MediaIdentity.Matches("chrome","chromedriver.exe") && !MediaIdentity.Matches("msedge","chrome") &&
+          !MediaIdentity.Matches("chrome",""),"Never invent a player for the wrong process");
+    var firstLoop=new TrackLoop();var secondLoop=new TrackLoop();
+    Check(firstLoop.Matches("First","","",0) && secondLoop.Matches("Second","User B","",0),"Two tracks start independently");
+    Check(firstLoop.Matches("First","User A","album",1) && firstLoop.Matches("","","",0),"Late metadata or cover changes");
+    Check(!firstLoop.Matches("Third","User A","album",2) && secondLoop.Matches("Second","User B","",0),"Changing one song does not stop the other");
+    firstLoop.Seeking=true;
+    Check(!firstLoop.Ready(2000) && secondLoop.Ready(2000),"Concurrent loop guard isolated per session");
+    firstLoop.Seeking=false;firstLoop.LastSeek=2000;
+    Check(!firstLoop.Ready(2100) && firstLoop.Ready(3300),"Throttle repeated seeks");
+    Check(!TrackLoop.NeedManager(false,0,0) && TrackLoop.NeedManager(false,1,0) && TrackLoop.NeedManager(false,0,1) &&
+        TrackLoop.NeedManager(false,0,2) && TrackLoop.NeedManager(true,0,0),"Closing all windows keeps active repeats only");
+    string trayActions=File.ReadAllText("TrayCommands.cs");
+    int middleStart=trayActions.IndexOf("private void OnTrayMiddleClick()",StringComparison.Ordinal);
+    string click=trayActions[middleStart..trayActions.IndexOf("private void CloseQuickMenu",middleStart,StringComparison.Ordinal)];
+    Check(click.Contains("ShowMainWindow()") && !click.Contains("MiniToggle_Click"),"Restore the active desktop mode with middle-click");
+    foreach(var doc in new[]{main,tray})
+    {
+        Check(doc.Descendants().Count(e=>e.Name.LocalName=="MixerPlayers")==2,"Active and hidden app templates");
+        Check(doc.Descendants().Single(e=>e.Name.LocalName=="HolidayTrim").Attribute("IsHitTestVisible")?.Value=="False",
+            "Decorations do not intercept the pointer");
+    }
+}
+// Assert every volume boundary and the physical progression of the ten lights.
+{
+    byte[] TreeFrame(int volume,int size,bool dot=false)=>IconPixels.Render(IconKind.Tree,size,volume,false,
+        0x61ddb0,0xf5fff9,dot,0xff9da6);
+    (int x,int y)[] points=[(13,48),(24,51),(36,49),(47,46),(20,34),(32,37),(43,34),(26,22),(37,22),(32,7)];
+    for(int step=1;step<=10;step++)
+    {
+        int percent=10*step;
+        Check(IconPixels.TreeStage(percent-9,false)==step && IconPixels.TreeStage(percent,false)==step
+            && IconPixels.TreeStage(percent,true)==0,"Tree step boundaries");
+        var frame=TreeFrame(percent,64);
+        for(int j=0;j<points.Length;j++)
+        {
+            var (px,py)=points[j];
+            int r=frame[4*(py*64+px)+2];
+            Check((r>145)==(j<step),"Tree lights rise from the base to the star");
+        }
+        foreach(int pixels in new[]{16,32})
+        foreach(bool dot in new[]{true,false})
+            Check(!TreeFrame(percent,pixels,dot).SequenceEqual(TreeFrame(percent-10,pixels,dot)),
+                "Every tree level is distinct with and without the microphone indicator");
+    }
+}
+MediaSession.CheckRepeat(Check);
 Console.WriteLine($"{total} checks passed");
 
 sealed class Probe(Action<VolumeTarget,int> write,Action release) : VolumeQueue.IWriter

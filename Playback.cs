@@ -17,17 +17,18 @@ internal sealed partial class MediaSession
 
     internal bool Current(string id)
     {
-        try { return id.Length!=0 && Owner==id && _session!=null && _available.ContainsKey(_session); }
+        try { return id.Length!=0 && Owner==id && _session!=null && Hub._available.ContainsKey(_session); }
         catch (Exception) { return false; }
     }
 
-    internal SeekRange? Timeline()
+    internal SeekRange? Timeline()=>ReadTimeline(_session);
+    private static SeekRange? ReadTimeline(GlobalSystemMediaTransportControlsSession? session)
     {
         try
         {
-            var playback=_session?.GetPlaybackInfo();
+            var playback=session?.GetPlaybackInfo();
             if (playback?.Controls?.IsPlaybackPositionEnabled!=true) return null;
-            var t=_session?.GetTimelineProperties();
+            var t=session?.GetTimelineProperties();
             if (t==null || t.LastUpdatedTime==default) return null;
             var range=new SeekRange(t.StartTime.Ticks,t.EndTime.Ticks,t.MinSeekTime.Ticks,t.MaxSeekTime.Ticks,t.Position.Ticks);
             if (!range.Valid) return null;

@@ -21,7 +21,7 @@ public partial class MainWindow
         Math.Round((_miniActive?231:328)*_uiScale+OuterBorderMargin);
     private string? _lastWideDisplay;
     private bool IsWide=>IsLoaded && Frame.FullWidths.ContainsKey(DisplayInfo.For(this).Id);
-    private void SetContentWidth()=>RootContentGrid.MaxWidth=Frame.Stretch?double.PositiveInfinity:(_miniActive?MiniInnerWidth:BaseInnerWidth);
+    private void SetContentWidth()=>RootContentGrid.MaxWidth=Frame.Stretch?double.PositiveInfinity:(_miniActive?350:BaseInnerWidth);
 
     private void ToggleWide()
     {

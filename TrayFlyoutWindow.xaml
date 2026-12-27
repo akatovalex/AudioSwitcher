@@ -3,6 +3,7 @@
     <Window.Resources>
         <!-- Карточка видимого приложения (перетаскивание за 3 полосы + вывод + скрыть + звезда) -->
         <DataTemplate x:Key="TrayVisibleAppTemplate">
+            <StackPanel>
             <Border x:Name="AppCard" Background="{DynamicResource SubCardBgBrush}" BorderBrush="{DynamicResource SubCardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="5,6,8,6" Margin="0,0,0,5" AllowDrop="True" DragOver="AppCard_DragOver" Drop="AppCard_Drop">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -72,6 +73,8 @@
                     </StackPanel>
                 </Grid>
             </Border>
+                <local:MixerPlayers/>
+            </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
                     <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
@@ -81,6 +84,7 @@
 
         <!-- Карточка скрытого приложения (внутри свёрнутого блока «Скрытые») -->
         <DataTemplate x:Key="TrayHiddenAppTemplate">
+            <StackPanel>
             <Border x:Name="AppCard" Background="{DynamicResource OfflineCardBgBrush}" BorderBrush="{DynamicResource OfflineCardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9,6" Margin="0,0,0,5">
                 <StackPanel>
                     <Grid Margin="0,0,0,2">
@@ -133,6 +137,8 @@
                     <TextBlock Width="38" Margin="3,0,0,0" TextAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding PercentText}" Visibility="{Binding Path=(local:Percentage.Right), RelativeSource={RelativeSource Self}}" Grid.Column="2" Typography.NumeralAlignment="Tabular"/></Grid>
                 </StackPanel>
             </Border>
+                <local:MixerPlayers/>
+            </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
                     <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
@@ -175,8 +181,8 @@
                                 <Path x:Name="EndpointIcon" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M2,9H6L12,4V20L6,15H2Z M16,9Q19,12 16,15 M19,5Q25,12 19,19"/>
                             </Viewbox>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="TitleText" Text="{Binding Title}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock ToolTip="{Binding Title}" x:Name="TitleText" Text="{Binding Title}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                <Border Visibility="{Binding Path=(local:DeviceCaption.Provider), RelativeSource={RelativeSource Self}}"><TextBlock ToolTip="{Binding Subtitle}" Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/></Border>
                             </StackPanel>
                         </Grid>
                     </Button>
@@ -220,8 +226,8 @@
                     <Ellipse Grid.Column="0" Width="7" Height="7" Margin="1,0,9,0" VerticalAlignment="Center" Stroke="{DynamicResource TextSubtleBrush}" StrokeThickness="1.3" Fill="Transparent"/>
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock ToolTip="{Binding Title}" Text="{Binding Title}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                        <Border Visibility="{Binding Path=(local:DeviceCaption.Provider), RelativeSource={RelativeSource Self}}"><TextBlock ToolTip="{Binding Subtitle}" Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/></Border>
                     </StackPanel>
 
                     <Border Grid.Column="2" Background="{DynamicResource BadgeBgBrush}" CornerRadius="4" Padding="5,2" Margin="5,0,3,0" VerticalAlignment="Center">
@@ -249,6 +255,8 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+                <local:HolidayTrim Grid.RowSpan="2" Panel.ZIndex="50" IsHitTestVisible="False" Focusable="False"
+                                   Visibility="{DynamicResource HolidayVisibility}"/>
 
             <!-- ЛКМ: МИКРОФОН (сверху) -> ПРИЛОЖЕНИЯ (+ скрытые) -> ОБЩАЯ ГРОМКОСТЬ (+ Выравнивание) -> ОТКРЫТЬ / ВЫХОД -->
             <Grid x:Name="TrayBody" Grid.Row="0" Margin="11,10,11,6">
@@ -261,7 +269,7 @@
 
                 <!-- Блок активного микрофона -->
                 <StackPanel x:Name="TrayMicSection" Grid.Row="0" Margin="0,0,0,8">
-                    <TextBlock x:Name="TrayMicHeading" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MicrophoneHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,4"/>
+                    <TextBlock x:Name="TrayMicHeading" Visibility="Collapsed" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MicrophoneHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,4"/>
                     <Border x:Name="TrayMicCard" PreviewMouseRightButtonUp="DeviceSettings_RightClick" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,7">
                         <StackPanel>
                             <Grid Margin="0,0,0,3">
@@ -269,10 +277,19 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource CommsAccentBrush}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TrayMicDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="TrayMicDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="TrayMicPercentText" Grid.Column="2" Text="0%" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" Margin="6,0,0,0" Visibility="{Binding Path=(local:Percentage.Above), RelativeSource={RelativeSource Self}}"/>
+                                <Button x:Name="TrayMicPicker" Width="24" Height="19" Margin="4,0,0,0" Padding="0" Grid.Column="3" Visibility="Collapsed"
+                                        Style="{StaticResource TopIconBtnStyle}" Click="TrayPicker_Click" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=ChooseMic}"
+                                        AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                                    <Viewbox Width="16" Height="12" Stretch="Uniform">
+                                        <Path Data="M1,2H11 M1,7H9 M1,12H11 M14,5L18,9L22,5" StrokeThickness="1.85" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Viewbox>
+                                </Button>
                             </Grid>
 
                             <Grid>
@@ -306,7 +323,7 @@
                     </Border>
                 </StackPanel>
 
-                <TextBlock x:Name="TrayAppsHeading" Grid.Row="1" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ApplicationsHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,5"/>
+                <TextBlock x:Name="TrayAppsHeading" Visibility="Collapsed" Grid.Row="1" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ApplicationsHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,5"/>
 
                 <Grid x:Name="TrayAppsPanel" Grid.Row="2">
                     <ScrollViewer x:Name="TrayAppsScroll" VerticalScrollBarVisibility="Auto">
@@ -335,10 +352,19 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
                             <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TrayMasterDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TrayMasterDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
                             <TextBlock x:Name="TrayMasterPercentText" Grid.Column="2" Text="0%" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center" Margin="4,0,0,0"/>
+                                <Button x:Name="TrayOutputPicker" Width="24" Height="19" Margin="4,0,0,0" Padding="0" Grid.Column="3" Visibility="Collapsed"
+                                        Style="{StaticResource TopIconBtnStyle}" Click="TrayPicker_Click" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=ChooseOutput}"
+                                        AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                                    <Viewbox Width="16" Height="12" Stretch="Uniform">
+                                        <Path Data="M1,2H11 M1,7H9 M1,12H11 M14,5L18,9L22,5" StrokeThickness="1.85" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Viewbox>
+                                </Button>
                         </Grid>
 
                         <Grid>

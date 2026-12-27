@@ -21,9 +21,8 @@ internal sealed partial class MediaSession
     private Session? _pin;
     private string _remembered="",_pinnedId="",_iconOwner="";
     private BitmapSource? _icon;
-    private bool _sending,_repeatBusy,_fallback,_watching;
-    private readonly DispatcherTimer _loop=new(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(140)};
-    private long _lastRewind,_lastProbe;
+    private bool _sending;
+    private long _lastProbe;
     private static Status? State(Session s)
     {
         try{return s.GetPlaybackInfo()?.PlaybackStatus;}catch{return null;}
@@ -45,7 +44,7 @@ internal sealed partial class MediaSession
     internal void Sources(ContextMenu menu)
     {
         Reconcile();
-        void Add(string label,bool selected,Session? choice)
+        MenuItem Add(string label,bool selected,Session? choice)
         {
             var item=new MenuItem{Header=label,IsChecked=selected};
             item.Click+=(_,_)=>{
@@ -55,13 +54,29 @@ internal sealed partial class MediaSession
                 Reconcile(auto:choice==null);
             };
             menu.Items.Add(item);
+            return item;
+        }
+        static async Task Describe(MenuItem item,Session s,string label)
+        {
+            try
+            {
+                string title=Clean((await s.TryGetMediaPropertiesAsync())?.Title);
+                if(title.Length==0)return;
+                item.ToolTip=label+" · "+title;
+                int len=Math.Min(title.Length,44);
+                if(char.IsHighSurrogate(title[len-1]))len--;
+                item.Header=label+" · "+title[..len].Replace("_","__")+(title.Length>len?"…":"");
+            }
+            catch(Exception ex){Diagnostics.Log.Write("Source menu title",ex);}
         }
         Add(Loc.Instance.IsEnglish?"Automatic":"Автоматически",_pin==null,null);
         int i=0;
         foreach(var s in _available.Keys)
         {
             var suffix=_available[s]==Status.Playing?"  ▶":_available[s]==Status.Paused?"  Ⅱ":"";
-            Add($"{++i}. {Label(s)}{suffix}",s==_pin,s);
+            string label=$"{++i}. {Label(s)}{suffix}";
+            var item=Add(label,s==_pin,s);
+            if(_available.Keys.Count(other=>Id(other)==Id(s))>1)_=Describe(item,s,label);
         }
     }
     private void ListChanged(Manager sender,SessionsChangedEventArgs args)=>
@@ -73,18 +88,18 @@ internal sealed partial class MediaSession
         _available[sender]=next;
         if(next!=old)Reconcile(next==Status.Playing?sender:null);
         else if(sender==_session)RefreshPlayback();
+        if(_channels.TryGetValue(sender,out var lane))lane.RefreshPlayback();
     });
     private void ReleaseSources()
     {
         foreach(var s in _available.Keys)try{s.PlaybackInfoChanged-=Changed;}catch{}
         _available.Clear();_pin=null;
         if(_manager!=null)try{_manager.SessionsChanged-=ListChanged;}catch{}
-        StopLoop();
     }
     // Keep the exact session while visible. Restore by application only for a unique match.
     private void Reconcile(Session? fresh=null,bool auto=false)
     {
-        if(_disposed || _manager==null || _views.Count==0)return;
+        if(_disposed || _manager==null || !Needed)return;
         try
         {
             var current=_manager.GetCurrentSession();
@@ -93,6 +108,7 @@ internal sealed partial class MediaSession
             {
                 try{s.PlaybackInfoChanged-=Changed;}catch{}
                 _available.Remove(s);
+                EndLoop(s);
                 if(s==_pin){_pin=null;_pinnedId="";}
             }
             foreach(var s in list)
@@ -106,6 +122,8 @@ internal sealed partial class MediaSession
                 else if(state==Status.Playing && old!=state)fresh=s;
                 _available[s]=state;
             }
+            SyncPlayers();
+            if(!NeedViews)return;
             int Index(Session? s)=>s==null?-1:list.IndexOf(s);
             int Unique(string owner)
             {
@@ -137,69 +155,20 @@ internal sealed partial class MediaSession
     }
     internal void Probe()
     {
-        if(_disposed || _views.Count==0 || Environment.TickCount64-_lastProbe<12000)return;
+        if(_disposed || !NeedViews)return;
+        foreach(var lane in _channels.Values)
+            foreach(var view in lane._views.ToArray())view.RefreshOverlay();
+        if(Environment.TickCount64-_lastProbe<12000)return;
         _lastProbe=Environment.TickCount64;
-        if(_manager==null){Start(++_generation);return;}
+        if(_manager==null){EnsureManager();return;}
         var previous=_session;
         Reconcile();
+        foreach(var lane in _channels.Values)
+        {
+            lane.RefreshPlayback();
+            if(lane._status==Status.Playing)lane.RefreshMetadata(probe:true);
+        }
         if(_session!=null && previous==_session && _status==Status.Playing)RefreshMetadata(probe:true);
-    }
-
-    private bool NativeRepeat
-    {
-        get{try{return _session?.GetPlaybackInfo()?.Controls?.IsRepeatEnabled==true;}catch{return false;}}
-    }
-    private bool IsRepeating
-    {
-        get{try{return _fallback || _session?.GetPlaybackInfo()?.AutoRepeatMode==RepeatMode.Track;}catch{return _fallback;}}
-    }
-    internal void SyncRepeat(MediaStrip strip)
-    {
-        if(_fallback && !_views.Any(v=>v.AllowFallback))StopLoop();
-        strip.ShowRepeat(IsRepeating,NativeRepeat,strip.AllowFallback && Timeline()!=null);
-    }
-    internal async void ToggleRepeat(bool allowFallback)
-    {
-        if(_repeatBusy || _session is not {} s)return;
-        var rev=Revision;
-        _repeatBusy=true;
-        try
-        {
-            if(_fallback){StopLoop();Publish();return;}
-            bool on=!IsRepeating;
-            bool accepted=false;
-            if(NativeRepeat || !on)
-            {
-                try{accepted=await s.TryChangeAutoRepeatModeAsync(on?RepeatMode.Track:RepeatMode.None);}
-                catch(Exception ex){Diagnostics.Log.Write("Native repeat",ex);}
-            }
-            if(_session!=s || rev!=Revision)return;
-            if(!accepted && on && allowFallback && Timeline()!=null && _views.Any(v=>v.AllowFallback))
-            {
-                _fallback=true;_loop.Tick+=LoopTick;_loop.Start();
-            }
-            Publish();
-        }
-        catch(Exception ex){Diagnostics.Log.Write("Change repeat",ex);}
-        finally{_repeatBusy=false;}
-    }
-    private void StopLoop()
-    {
-        _fallback=false;_loop.Stop();_loop.Tick-=LoopTick;
-    }
-    private async void LoopTick(object? sender,EventArgs e)
-    {
-        if(_watching || !_fallback || _session is not {} session || Timeline() is not {} t ||
-            !PlaybackPolicy.Rewind(State(session)==Status.Playing,_views.Any(v=>v.SeekBar.IsMouseCaptured),
-                (t.End-t.Position)/1e7,(t.End-t.Start)/1e7) || Environment.TickCount64-_lastRewind<1300)return;
-        _watching=true;_lastRewind=Environment.TickCount64;
-        int rev=Revision;
-        try
-        {
-            if(!await session.TryChangePlaybackPositionAsync(t.Target(0)) && rev==Revision){StopLoop();Publish();}
-        }
-        catch(Exception ex){if(rev==Revision)StopLoop();Diagnostics.Log.Write("Repeat seek",ex);}
-        finally{_watching=false;}
     }
 
     private static async Task<BitmapSource?> ReadImage(IRandomAccessStreamReference image)
@@ -257,7 +226,6 @@ internal sealed partial class MediaSession
             if(changed)
             {
                 if(probe){Revision++;foreach(var view in _views.ToArray())view.ResetSource();}
-                StopLoop();
                 _title=title;_artist=artist;_cover=_fallbackLogo=null;
                 Diagnostics.Log.Step("Track changed");
             }

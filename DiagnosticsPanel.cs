@@ -162,8 +162,8 @@ public partial class MainWindow
             Update();
         }
         foreach(var box in new[]{ReverseOrderCheck,DeviceMenuCheck,AutostartCheck,ScaleByDisplayCheck,
-            HighlightActivityCheck,ReduceLoadCheck,MiniShowDeviceNameCheck,StandardTitleAboveCheck})Watch(box,false);
+            HighlightActivityCheck,ReduceLoadCheck,MiniShowDeviceNameCheck})Watch(box,false);
         foreach(var box in new[]{QuickMenuCheck,MediaCheck,ArtworkCheck,UnifiedScaleCheck,RememberTrayCheck,SignalMetersCheck,
-            MiniSignalMeterCheck,MiniTitleAboveCheck,ScrollMediaTitleCheck,HideSeekUntilHoverCheck,MediaSeekCheck,MinimizeToTrayCheck})Watch(box,true);
+            MiniSignalMeterCheck,ScrollMediaTitleCheck,HideSeekUntilHoverCheck,MediaSeekCheck,MinimizeToTrayCheck})Watch(box,true);
     }
 }

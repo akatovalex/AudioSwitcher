@@ -1,6 +1,6 @@
 namespace AudioSwitch;
 
-internal enum IconKind { Ring, Speaker, Wave, Dial, Classic }
+internal enum IconKind { Ring, Speaker, Wave, Dial, Classic, Tree }
 
 // Rasterize on a 16-unit grid. WPF and the shell both accept premultiplied BGRA.
 internal static class IconPixels
@@ -14,9 +14,23 @@ internal static class IconPixels
         "Wave" => IconKind.Wave,
         "Dial" => IconKind.Dial,
         "Classic" => IconKind.Classic,
+        "Tree" => IconKind.Tree,
         _ => IconKind.Ring
     };
 
+    internal static int TreeStage(int percent,bool muted)=>(TaskbarVolume(percent,muted)+9)/10;
+
+    private static int Blend(int a,int b,int percent)
+    {
+        int Channel(int shift)=>(((a>>shift&255)*(100-percent)+(b>>shift&255)*percent+50)/100)<<shift;
+        return Channel(16)|Channel(8)|Channel(0);
+    }
+
+    // Nine lamps in three tiers, with the tenth step lighting the star.
+    private static readonly (double X,double Y)[] Lamps=[
+        (3.25,11.95),(6.1,12.7),(9,12.4),(11.75,11.55),
+        (5.1,8.65),(8,9.25),(10.85,8.55),(6.65,5.65),(9.35,5.65)
+    ];
     internal static byte[] Render(IconKind kind, int size, int percent, bool muted,
         int accent, int ink, bool mic, int dot)
     {
@@ -28,6 +42,35 @@ internal static class IconPixels
         bool light = (ink & 255) < 128;
         int track = light ? 0x98a3b1 : 0x647182;
         const int dark = 0x171b23;
+        int stage=TreeStage(percent,muted);
+        int pine=Blend(0x10644c,accent,30);
+        int edge=Blend(0x28a77a,light?0x103e32:0xc0ffdf,light?54:40);
+        int unlit=Blend(pine,0x08251e,63);
+        int cool=Blend(accent,0xffffff,68);
+        int warm=light?0xffb721:0xffd05a;
+        int Tree(double x,double y)
+        {
+            double dx=Math.Abs(x-8);
+            if(y>=14 && y<=15.8 && dx<1.35)return light?0x734524:0xe4ab66;
+            double sy=Math.Abs(y-1.94);
+            if(dx+sy+Math.Min(dx,sy)*1.3<=1.95)return stage==10?warm:edge;
+            if(y<1.7 || y>14.25)return -1;
+            double extent=y<6.96?(y-1.7)*.79:y<10.3?(y-3.8)*.87:(y-6.2)*.94;
+            if(dx>extent)return -1;
+            for(int i=0;i<Lamps.Length;i++)
+            {
+                var lamp=Lamps[i];
+                double d=Sq(x-lamp.X)+Sq(y-lamp.Y);
+                if(d<1.13)
+                {
+                    if(i>=stage)return unlit;
+                    return (i%3) switch {0=>warm,1=>cool,_=>0xff7379};
+                }
+                if(i<stage && d<1.72)return 0x16342e;
+            }
+            if(dx>extent-.72 || y is >6.45 and <6.96 or >9.77 and <10.3 or >13.63)return edge;
+            return pine;
+        }
         int Pixel(double x, double y)
         {
             if (mic)
@@ -51,6 +94,7 @@ internal static class IconPixels
                 return -1;
             }
 
+            if (kind == IconKind.Tree) return Tree(x,y);
             if (kind == IconKind.Wave)
             {
                 int i = (int)((x - .5) / 3);

@@ -21,6 +21,7 @@
         </ControlTemplate>
         <!-- Карточка видимого приложения (перетаскивание строго за 3 полосы + вывод + скрыть + звезда) -->
         <DataTemplate x:Key="VisibleAppTemplate">
+            <StackPanel>
             <Border x:Name="AppCard" Background="{DynamicResource SubCardBgBrush}" BorderBrush="{DynamicResource SubCardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="5,6,8,6" Margin="0,0,0,5" AllowDrop="True" DragOver="AppCard_DragOver" Drop="AppCard_Drop">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -91,6 +92,8 @@
                     </StackPanel>
                 </Grid>
             </Border>
+                <local:MixerPlayers/>
+            </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
                     <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
@@ -100,6 +103,7 @@
 
         <!-- Карточка скрытого приложения (внутри свёрнутого блока «Скрытые») -->
         <DataTemplate x:Key="HiddenAppTemplate">
+            <StackPanel>
             <Border x:Name="AppCard" Background="{DynamicResource OfflineCardBgBrush}" BorderBrush="{DynamicResource OfflineCardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="9,6" Margin="0,0,0,5">
                 <StackPanel>
                     <Grid Margin="0,0,0,2">
@@ -152,6 +156,8 @@
                     <TextBlock Width="38" Margin="3,0,0,0" TextAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding PercentText}" Visibility="{Binding Path=(local:Percentage.Right), RelativeSource={RelativeSource Self}}" Grid.Column="2" Typography.NumeralAlignment="Tabular"/></Grid>
                 </StackPanel>
             </Border>
+                <local:MixerPlayers/>
+            </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsPlayingAudio}" Value="True">
                     <Setter TargetName="AppCard" Property="BorderBrush" Value="{DynamicResource AccentSoftBorderBrush}"/>
@@ -194,8 +200,8 @@
                                 <Path x:Name="EndpointIcon" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M2,9H6L12,4V20L6,15H2Z M16,9Q19,12 16,15 M19,5Q25,12 19,19"/>
                             </Viewbox>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="TitleText" Text="{Binding Title}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock ToolTip="{Binding Title}" x:Name="TitleText" Text="{Binding Title}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis"/>
+                                <Border Visibility="{Binding Path=(local:DeviceCaption.Provider), RelativeSource={RelativeSource Self}}"><TextBlock ToolTip="{Binding Subtitle}" Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/></Border>
                             </StackPanel>
                         </Grid>
                     </Button>
@@ -240,8 +246,8 @@
                     <Ellipse Grid.Column="0" Width="7" Height="7" Margin="1,0,9,0" VerticalAlignment="Center" Stroke="{DynamicResource TextSubtleBrush}" StrokeThickness="1.3" Fill="Transparent"/>
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock ToolTip="{Binding Title}" Text="{Binding Title}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                        <Border Visibility="{Binding Path=(local:DeviceCaption.Provider), RelativeSource={RelativeSource Self}}"><TextBlock ToolTip="{Binding Subtitle}" Text="{Binding Subtitle}" Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10.5" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/></Border>
                     </StackPanel>
 
                     <Border Grid.Column="2" Background="{DynamicResource BadgeBgBrush}" CornerRadius="4" Padding="5,2" Margin="5,0,3,0" VerticalAlignment="Center">
@@ -270,19 +276,21 @@
                     <RowDefinition Height="48"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
+                <local:HolidayTrim Grid.RowSpan="2" Panel.ZIndex="50" IsHitTestVisible="False" Focusable="False"
+                                   Visibility="{DynamicResource HolidayVisibility}"/>
 
                 <!-- Единая верхняя панель -->
-                <Border x:Name="TopBarBorder" Grid.Row="0" Background="{DynamicResource TopBarBgBrush}" BorderBrush="{DynamicResource TopBarBorderBrush}" BorderThickness="0" CornerRadius="12">
+                <Border x:Name="TopBarBorder" Grid.Row="0" Background="Transparent" BorderBrush="Transparent" BorderThickness="0" CornerRadius="12">
                     <Grid Margin="6,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="4"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Viewbox x:Name="NavHost" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                        <Border x:Name="NavigationPills" Grid.Column="0" Background="{DynamicResource PillTrackBgBrush}" CornerRadius="8" Padding="3" VerticalAlignment="Center">
+                        <Viewbox x:Name="NavHost" Height="30" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                        <Border x:Name="NavigationPills" Grid.Column="0" Background="{DynamicResource PillTrackBgBrush}" CornerRadius="7" Padding="2" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="TabMixer" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabMixer}" GroupName="Tabs" FontSize="11" IsChecked="True" Style="{StaticResource TabPillStyle}" Checked="Tab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TabMixer}" MinWidth="28">
+                                <RadioButton x:Name="TabMixer" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabMixer}" GroupName="Tabs" Margin="1,0" ClipToBounds="True" FontSize="10.5" IsChecked="True" Style="{StaticResource TabPillStyle}" Checked="Tab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TabMixer}" MinWidth="28">
                                                  <StackPanel Orientation="Horizontal">
                                                      <Viewbox Width="11" Height="11" VerticalAlignment="Center">
                                                          <Path Data="M3,6H8 M12,6H21 M3,17H13 M17,17H21 M8,3H12V9H8Z M13,14H17V20H13Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -290,7 +298,7 @@
                                                      <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TabMixer}"/>
                                                  </StackPanel>
                                              </RadioButton>
-                                <RadioButton x:Name="TabOutput" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabAudio}" GroupName="Tabs" FontSize="11" Style="{StaticResource TabPillStyle}" Checked="Tab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TabAudio}" MinWidth="28">
+                                <RadioButton x:Name="TabOutput" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabAudio}" GroupName="Tabs" Margin="1,0" ClipToBounds="True" FontSize="10.5" Style="{StaticResource TabPillStyle}" Checked="Tab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TabAudio}" MinWidth="28">
                                                  <StackPanel Orientation="Horizontal">
                                                      <Viewbox Width="11" Height="11" VerticalAlignment="Center">
                                                          <Path Data="M2,9H6L12,4V20L6,15H2Z M16,9Q19,12 16,15 M19,5Q25,12 19,19" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -298,7 +306,7 @@
                                                      <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TabAudio}"/>
                                                  </StackPanel>
                                              </RadioButton>
-                                <RadioButton x:Name="TabInput" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabMicrophones}" GroupName="Tabs" FontSize="11" Style="{StaticResource TabPillStyle}" Checked="Tab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TabMicrophones}" MinWidth="28">
+                                <RadioButton x:Name="TabInput" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TabMicrophones}" GroupName="Tabs" Margin="1,0" ClipToBounds="True" FontSize="10.5" Style="{StaticResource TabPillStyle}" Checked="Tab_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TabMicrophones}" MinWidth="28">
                                                  <StackPanel Orientation="Horizontal">
                                                      <Viewbox Width="11" Height="11" VerticalAlignment="Center">
                                                          <Path Data="M8,6A4,4 0 0 1 16,6V12A4,4 0 0 1 8,12Z M5,11A7,7 0 0 0 19,11 M12,18V22 M9,22H15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
@@ -369,10 +377,19 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="MasterDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="MasterDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="MasterPercentText" Grid.Column="2" Text="0%" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <Button x:Name="OutputPicker" Width="24" Height="19" Margin="4,0,0,0" Padding="0" Grid.Column="3" Visibility="Collapsed"
+                                        Style="{StaticResource TopIconBtnStyle}" Click="MiniDevices_Click" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=ChooseOutput}"
+                                        AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                                    <Viewbox Width="16" Height="12" Stretch="Uniform">
+                                        <Path Data="M1,2H11 M1,7H9 M1,12H11 M14,5L18,9L22,5" StrokeThickness="1.85" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Viewbox>
+                                </Button>
                             </Grid>
 
                             <Grid>
@@ -416,8 +433,9 @@
                     </Border>
 
                     <!-- Активный микрофон с живым индикатором уровня -->
+                    <Grid x:Name="InputDock" Grid.Row="2">
                     <local:MicPanel x:Name="MainMicSection" Grid.Row="2">
-                        <TextBlock x:Name="MainMicHeading" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MicrophoneHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,4"/>
+                        <TextBlock x:Name="MainMicHeading" Visibility="Collapsed" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MicrophoneHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,4"/>
                         <Border x:Name="MainMicCard" PreviewMouseRightButtonUp="DeviceSettings_RightClick" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,0">
                             <local:MicPanel Inner="True">
                                 <Grid x:Name="MicInfo" Margin="0,0,0,3">
@@ -425,10 +443,19 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
                                     <Ellipse Width="6.5" Height="6.5" Fill="{DynamicResource CommsAccentBrush}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="MainMicDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="MainMicDeviceName" Grid.Column="1" Text="-" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="MainMicPercentText" Grid.Column="2" Text="0%" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" Margin="6,0,0,0" Visibility="{Binding Path=(local:Percentage.Above), RelativeSource={RelativeSource Self}}"/>
+                                <Button x:Name="MicPicker" Width="24" Height="19" Margin="4,0,0,0" Padding="0" Grid.Column="3" Visibility="Collapsed"
+                                        Style="{StaticResource TopIconBtnStyle}" Click="MiniDevices_Click" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=ChooseMic}"
+                                        AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                                    <Viewbox Width="16" Height="12" Stretch="Uniform">
+                                        <Path Data="M1,2H11 M1,7H9 M1,12H11 M14,5L18,9L22,5" StrokeThickness="1.85" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Viewbox>
+                                </Button>
                                 </Grid>
 
                                 <Grid>
@@ -461,14 +488,15 @@
                             </local:MicPanel>
                         </Border>
                     </local:MicPanel>
+                    </Grid>
 
                     <Grid x:Name="MixerView" Grid.Row="1">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <TextBlock x:Name="AppsHeading" Grid.Row="0" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ApplicationsHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,4"/>
+                        <TextBlock x:Name="AppsHeading" Visibility="Collapsed" Grid.Row="0" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ApplicationsHeader}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" FontWeight="SemiBold" Margin="4,0,0,4"/>
 
                         <!-- Список приложений (видимые + свёрнутый блок «Скрытые») -->
                         <Grid Grid.Row="1">
-                            <ScrollViewer x:Name="AppScroll" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer x:Name="AppScroll" VerticalScrollBarVisibility="Auto" ScrollChanged="MixerScrollChanged">
                                 <StackPanel x:Name="AppStack" Background="Transparent" VerticalAlignment="Top" SizeChanged="ListSizeChanged">
                                     <ItemsControl x:Name="AppsList" ItemTemplate="{StaticResource VisibleAppTemplate}"/>
 
@@ -598,23 +626,37 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center"><Path Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" Data="M12,2A10,10 0 1 0 12,22A10,10 0 1 0 12,2 M12,2V22 M15,7V17 M18,9V15"/></Viewbox><TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeLabel}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" FontWeight="Medium" Margin="2,0,0,4"/></StackPanel>
                         <Border Background="{DynamicResource PillTrackBgBrush}" CornerRadius="7" Padding="2" Margin="0,0,0,7">
                             <StackPanel>
-                                <UniformGrid Columns="2" Margin="0,0,0,2">
+                                <UniformGrid Columns="3" Margin="0,0,0,2">
                                     <RadioButton x:Name="ThemeAutoBtn" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeAuto}" GroupName="ThemeMode" Tag="Auto" Style="{StaticResource SegmentBtnStyle}" Checked="Theme_Checked">
+                                                     <Viewbox StretchDirection="DownOnly">
                                                      <StackPanel Orientation="Horizontal">
                                                          <Viewbox Width="11" Height="11" VerticalAlignment="Center">
                                                              <Path Data="M2,4H22V17H2Z M12,17V21 M7,21H17" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                                          </Viewbox>
                                                          <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeAuto}"/>
                                                      </StackPanel>
+                                                     </Viewbox>
                                                  </RadioButton>
                                     <RadioButton x:Name="ThemeDynamicBtn" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeDynamic}" GroupName="ThemeMode" Tag="Dynamic" Style="{StaticResource SegmentBtnStyle}" Checked="Theme_Checked">
+                                                     <Viewbox StretchDirection="DownOnly">
                                                      <StackPanel Orientation="Horizontal">
                                                          <Viewbox Width="11" Height="11" VerticalAlignment="Center">
                                                              <Path Data="M12,2C8,7 5,10 5,14A7,7 0 0 0 19,14C19,10 16,7 12,2Z M9,14Q9,17 12,17" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.9" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                                          </Viewbox>
                                                          <TextBlock Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeDynamic}"/>
                                                      </StackPanel>
+                                                     </Viewbox>
                                                  </RadioButton>
+                                    <RadioButton x:Name="ThemeHolidayBtn" Tag="NewYear" GroupName="ThemeMode" Style="{StaticResource SegmentBtnStyle}"
+                                                 Checked="Theme_Checked" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=Holiday}"
+                                                 ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=Holiday}">
+                                        <Viewbox StretchDirection="DownOnly">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Data="M6,0 L2.5,5 4,5 1,9 3,9 0,13 12,13 9,9 11,9 8,5 9.5,5Z" Fill="{DynamicResource AccentBrush}"/>
+                                                <TextBlock Margin="4,0,0,0" Text="{Binding Source={x:Static local:Loc.Instance}, Path=Holiday}"/>
+                                            </StackPanel>
+                                        </Viewbox>
+                                    </RadioButton>
                                 </UniformGrid>
                                 <UniformGrid Columns="3">
                                     <RadioButton x:Name="ThemeDarkBtn" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=ThemeDark}" GroupName="ThemeMode" Tag="Dark" Style="{StaticResource SegmentBtnStyle}" Checked="Theme_Checked">
@@ -650,7 +692,7 @@
                             <TextBlock x:Name="IconSelectionLabel" HorizontalAlignment="Right" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
                         </Grid>
                         <Border Background="{DynamicResource PillTrackBgBrush}" CornerRadius="7" Padding="2" Margin="0,0,0,8">
-                            <UniformGrid x:Name="IconChoices" Columns="5">
+                            <UniformGrid x:Name="IconChoices" Columns="6">
                                 <RadioButton GroupName="IconMode" Tag="Ring" Style="{StaticResource SegmentBtnStyle}" Checked="Icon_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=IconRing}" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=IconRing}">
                                     <Image Width="20" Height="20"/>
                                 </RadioButton>
@@ -664,6 +706,9 @@
                                     <Image Width="20" Height="20"/>
                                 </RadioButton>
                                 <RadioButton GroupName="IconMode" Tag="Classic" Style="{StaticResource SegmentBtnStyle}" Checked="Icon_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=IconClassic}" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=IconClassic}">
+                                    <Image Width="20" Height="20"/>
+                                </RadioButton>
+                                <RadioButton GroupName="IconMode" Tag="Tree" Style="{StaticResource SegmentBtnStyle}" Checked="Icon_Checked" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=IconTree}" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=IconTree}">
                                     <Image Width="20" Height="20"/>
                                 </RadioButton>
                             </UniformGrid>
@@ -769,6 +814,9 @@
                     </StackPanel>
                     <StackPanel Visibility="Collapsed">
 
+                        <Border Margin="0,0,0,7" CornerRadius="8" Padding="7,6,7,3" Background="{DynamicResource SubCardBgBrush}">
+                            <StackPanel x:Name="PlayerLayoutsPanel"/>
+                        </Border>
                         <Border Margin="0,0,0,7" CornerRadius="8" Padding="7,6,7,3" Background="{DynamicResource SubCardBgBrush}" BorderBrush="{DynamicResource SubCardBorderBrush}" BorderThickness="1">
                             <StackPanel x:Name="MiniOptions">
                                 <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=MiniOpen}" Margin="3,0,0,4" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="SemiBold" FontSize="11"/>
@@ -778,18 +826,7 @@
                                 <CheckBox x:Name="MiniSignalMeterCheck" Style="{StaticResource MinimalCheckBoxStyle}" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=MiniMeterHint}" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MiniSignalMeter}" Checked="FeatureChanged" Unchecked="FeatureChanged">
                                     <DockPanel><Viewbox Width="14" Height="14" VerticalAlignment="Center"><Path Data="M4,10V14 M8,5V19 M12,2V22 M16,7V17 M20,10V14 M12,17V21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeLineJoin="Round"/></Viewbox><TextBlock TextWrapping="Wrap" Margin="7,0,0,0" Text="{Binding Source={x:Static local:Loc.Instance}, Path=MiniSignalMeter}"/></DockPanel>
                                 </CheckBox>
-                                <CheckBox x:Name="MiniTitleAboveCheck" Style="{StaticResource MinimalCheckBoxStyle}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TitleAboveControls}" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TitleAboveControls}" Checked="FeatureChanged" Unchecked="FeatureChanged">
-                                    <DockPanel><Viewbox Width="14" Height="14" VerticalAlignment="Center"><Path Data="M4,4H20 M12,4V12 M6,17H18 M6,21H18 M12,17V21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeLineJoin="Round"/></Viewbox><TextBlock TextWrapping="Wrap" Margin="7,0,0,0" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TitleAboveControls}"/></DockPanel>
-                                </CheckBox>
                             <StackPanel x:Name="PlayerOptions"/></StackPanel>
-                        </Border>
-                        <Border Margin="0,0,0,7" CornerRadius="8" Padding="7,6,7,3" Background="{DynamicResource SubCardBgBrush}" BorderBrush="{DynamicResource SubCardBorderBrush}" BorderThickness="1">
-                            <StackPanel x:Name="StandardOptions">
-                                <TextBlock Text="{Binding Source={x:Static local:Loc.Instance}, Path=StandardPlayerGroup}" Margin="3,0,0,4" Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="SemiBold" FontSize="11"/>
-                                <CheckBox x:Name="StandardTitleAboveCheck" Style="{StaticResource MinimalCheckBoxStyle}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=TitleAboveControls}" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=TitleAboveControls}" Checked="FeatureChanged" Unchecked="FeatureChanged">
-                                    <DockPanel><Viewbox Width="14" Height="14" VerticalAlignment="Center"><Path Data="M4,4H20 M12,4V12 M6,17H18 M6,21H18 M12,17V21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeLineJoin="Round"/></Viewbox><TextBlock TextWrapping="Wrap" Margin="7,0,0,0" Text="{Binding Source={x:Static local:Loc.Instance}, Path=TitleAboveControls}"/></DockPanel>
-                                </CheckBox>
-                            </StackPanel>
                         </Border>
                         <Border Margin="0,0,0,7" CornerRadius="8" Padding="7,6,7,3" Background="{DynamicResource SubCardBgBrush}" BorderBrush="{DynamicResource SubCardBorderBrush}" BorderThickness="1">
                             <StackPanel x:Name="TransportOptions">

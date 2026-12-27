@@ -237,6 +237,7 @@ public sealed partial class AppSettings
         if(!Enum.IsDefined(TrayPercent)) TrayPercent=default;
         MiniPercent=Enum.IsDefined(MiniPercent) ? MiniPercent : default;
         DesktopFrame.Normalize(); PlayerFrame.Normalize();
+        NormalizePlayers();
         if(!Enum.IsDefined(SeekColor))SeekColor=default;
         Language=Language?.ToUpperInvariant() switch {"EN"=>"EN","RU"=>"RU",_=>"Auto"};
     }
@@ -261,14 +262,14 @@ internal static class ViewPolicy
         return Math.Min(Math.Min(Math.Abs((double)x),Math.Abs((double)y)),
             Math.Min(Math.Abs((double)areaW-x-w),Math.Abs((double)areaH-y-h)))<=tolerance;
     }
-    internal static double Height(bool mini,bool active,bool edge,bool cover,bool above,bool seek,AppSettings s,SurfaceMode mode=SurfaceMode.Mini)
+    internal static double Height(bool mini,bool active,bool edge,bool cover,bool above,bool seek,AppSettings s,SurfaceMode mode=SurfaceMode.Mini,PlayerLayout? layout=null,bool large=false)
     {
-        if(!s.MediaCommands) return 0;
+        if(!s.MediaCommands || layout?.Hidden==true) return 0;
         if(!mini && mode==SurfaceMode.Mini)mode=SurfaceMode.Main;
         bool reserve=mini && Reserve(s.EmptyHeight,edge);
         if(mini && !active && !reserve)return 0;
-        bool top=reserve?s.MiniTitleAbove:above;
-        double row=mini?(top?48:34):(top?52:42);
+        bool top=reserve?(layout?.Above??s.MiniTitleAbove):above;
+        double row=PlayerMetrics.Row(mini,top,layout?.OneLine??true,large);
         double timeline=(reserve?s.MediaSeek:seek)?18:0;
         double square=(reserve?s.MediaArtwork:cover)?s.Cover(mode):0;
         return s.WideSeek(mode)?Math.Max(row,square)+timeline:Math.Max(row+timeline,square);

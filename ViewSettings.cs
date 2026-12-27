@@ -154,6 +154,7 @@ public partial class MainWindow
         Switch(GeneralLockPanel,LockLabel,Locked,v=>Frame.Locked=v);
         if(Locked) GeneralLockPanel.Children.Add(Caption(LockHint,true));
         BuildDiagnostics();
+        BuildPlayers();
         foreach(var mode in new[]{SurfaceMode.Main,SurfaceMode.Mini})
         {
             var frame=_settings.Frame(mode==SurfaceMode.Mini);
@@ -170,6 +171,7 @@ public partial class MainWindow
                 "Чтобы занять всю ширину монитора, нажмите ПКМ на свободном месте окна."),true));
         }
         var sizing=Group(WindowOptions,L("Common options","Общие настройки"));
+        Switch(sizing,ProviderLabel,_settings.HideProvider,v=>_settings.HideProvider=v);
         Switch(sizing,MiniLabel,_settings.HideMiniLabel,v=>_settings.HideMiniLabel=v);
         Switch(sizing,L("Always on top","Поверх остальных окон"),_settings.AlwaysOnTop,v=>_settings.AlwaysOnTop=v);
         Segment(sizing,AlignChoice());
@@ -179,10 +181,17 @@ public partial class MainWindow
         foreach(var mode in new[]{SurfaceMode.Main,SurfaceMode.Tray})
         {
             var group=Group(WindowOptions,SurfaceName(mode));
+            bool tray=mode==SurfaceMode.Tray;
+            Switch(group,SelectorLabel,tray?_settings.TraySelectors:_settings.MixerSelectors,v=>{
+                if(tray)_settings.TraySelectors=v;else _settings.MixerSelectors=v;
+            },baseline:true);
             Segment(group,PercentChoice(mode));
             Segment(group,TabsChoice(mode==SurfaceMode.Tray));
         }
+        Segment(PlayerOptions,MiniWidthChoice());
         Segment(PlayerOptions,PercentChoice(SurfaceMode.Mini));
+        Switch(PlayerOptions,L("Larger playback buttons when space allows","Крупнее кнопки плеера, если есть место"),
+            _settings.LargeTransport,v=>_settings.LargeTransport=v);
         foreach(var mode in new[]{SurfaceMode.Mini,SurfaceMode.Main,SurfaceMode.Tray})
         {
             var box=Group(PlayerOptions,SurfaceName(mode));
@@ -194,7 +203,7 @@ public partial class MainWindow
         Segment(PlayerOptions,new Choice(L("Elapsed time and handle","Пройденная часть и бегунок"),
             L("Neutral|Scarlet|Theme","Нейтральный|Алый|Цвет темы").Split('|'),(int)_settings.SeekColor,i=>_settings.SeekColor=(TimelineColor)i));
         Switch(PlayerOptions,L("Allow rewind if native repeat is unavailable","Разрешить возврат к началу, если плеер не поддерживает повтор"),
-            _settings.AllowSeekRepeat,v=>_settings.AllowSeekRepeat=v);
+            _settings.AllowSeekRepeat,v=>_settings.AllowSeekRepeat=v,baseline:true);
         Segment(PlayerOptions,HeightChoice(),true);
         PlayerOptions.Children.Add(Caption(L("Auto keeps height at a screen edge. Fixed hides playback. With controls keeps inactive buttons.",
             "Авто сохраняет высоту у края экрана. Постоянная скрывает плеер. «С кнопками» оставляет неактивное управление."),true));

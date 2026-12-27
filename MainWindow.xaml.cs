@@ -61,7 +61,7 @@ public partial class MainWindow : Window
     private bool _applyingScale;
     private bool _externalPlacement;
     private bool _fittingWindow;
-    private const double MiniInnerWidth = 248;
+    private double MiniInnerWidth => _settings.MiniInnerWidth;
     private double PreferredWidth => Math.Round((_miniActive ? MiniInnerWidth : BaseInnerWidth) * _uiScale + OuterBorderMargin);
     private double? _tabBottom;
     private bool _isExplicitExit;
@@ -432,7 +432,12 @@ public partial class MainWindow : Window
     }
 
     private Color? _taskbarInk;
-    private void RefreshStaticIcon()=>Icon=AppIcons.Image(SelectedIcon,TrayIconHost.ResolveTaskbarOutlineColor());
+    private (int Stage,bool Mic)? _treeState;
+    private void RefreshStaticIcon()
+    {
+        _treeState=null;
+        Icon=AppIcons.Image(SelectedIcon,TrayIconHost.ResolveTaskbarOutlineColor());
+    }
 
     private IconKind SelectedIcon => IconPixels.Parse(_settings.IconStyle);
 
@@ -453,6 +458,15 @@ public partial class MainWindow : Window
         var kind = SelectedIcon;
         Color accent = IconAssets.GetAccentColor(), dot = IconAssets.GetMicColor();
         Color ink = _taskbarInk ??= TrayIconHost.ResolveTaskbarOutlineColor();
+        if(kind==IconKind.Tree)
+        {
+            var state=(IconPixels.TreeStage(_masterPercent,_masterMuted),showMicDot);
+            if(_treeState!=state)
+            {
+                Icon=AppIcons.Image(kind,ink,percent:_masterPercent,muted:_masterMuted,mic:showMicDot);
+                _treeState=state;
+            }
+        }
         _trayIconHost.UpdateState(
             kind,
             tooltip,
@@ -613,6 +627,7 @@ public partial class MainWindow : Window
     {
         bool shouldRunMixerTimers = !_isExplicitExit && IsLoaded && IsVisible && WindowState != WindowState.Minimized;
         MediaButtons.Suspend(!shouldRunMixerTimers);
+        Media.SuspendRows(!shouldRunMixerTimers);
         if (shouldRunMixerTimers)
         {
             if (!_mixerTimer.IsEnabled) _mixerTimer.Start();
@@ -719,7 +734,8 @@ public partial class MainWindow : Window
 
     private double ContentMinimumHeight(double scale)
     {
-        double minimum=204+(_settings.MediaCommands ? (_settings.MediaSeek ? 18 : 0)+(_settings.StandardTitleAbove ? 10 : 0) : 0);
+        double minimum=204+(_settings.PlayerVisible(MediaButtons.Place) ? (_settings.MediaSeek ? 18 : 0)+
+            (_settings.Layout(MediaButtons.Place).Above ? 10 : 0) : 0);
         if (_miniActive)
         {
             MasterCard.Measure(new Size(MiniInnerWidth-8,double.PositiveInfinity));
@@ -862,6 +878,7 @@ public partial class MainWindow : Window
                 DevicesView.Visibility = Visibility.Collapsed;
                 break;
         }
+        MediaButtons.SetPlace(_miniActive?PlayerPlace.Mini:TabMixer.IsChecked==true?PlayerPlace.Mixer:PlayerPlace.Audio);
         if (TabMixer.IsChecked != true) DisabledExpander.IsExpanded = false;
         ApplyOrder();
         ApplyMiniVisibility();
@@ -877,6 +894,7 @@ public partial class MainWindow : Window
         ThemeDarkBtn.IsChecked = _settings.Theme == "Dark";
         ThemeLightBtn.IsChecked = _settings.Theme == "Light";
         ThemeViceBtn.IsChecked = _settings.Theme == "ViceCity";
+        ThemeHolidayBtn.IsChecked=_settings.Theme=="NewYear";
 
         LangAutoBtn.IsChecked=_settings.Language=="Auto";
         LangRuBtn.IsChecked=_settings.Language=="RU";
@@ -984,7 +1002,8 @@ public partial class MainWindow : Window
 
         _settings.LastTab = sender == TabInput ? "Input" : sender == TabOutput ? "Output" : "Mixer";
         ApplyTabSelection(_settings.LastTab);
-        (TabMixer.IsChecked == true ? AppScroll : DeviceScroll).ScrollToTop();
+        if(TabMixer.IsChecked==true && _settings.ReverseOrder)AppScroll.ScrollToEnd();
+        else (TabMixer.IsChecked == true ? AppScroll : DeviceScroll).ScrollToTop();
         SettingsStore.Save(_settings);
         UpdateMainTimers();
         RefreshCurrentView();
@@ -1073,7 +1092,7 @@ public partial class MainWindow : Window
     {
         bool mixer = MixerView.Visibility == Visibility.Visible;
         return ContentHeight.Measure(MainCardBorder, AudioBody, mixer ? AppStack : DeviceStack,
-            mixer && !_miniActive ? AppsHeading : null, MasterCard, MainMicSection, Frame.Stretch ? Width : Math.Min(Width, PreferredWidth), _uiScale, MinHeight, limit,
+            mixer && !_miniActive ? AppsHeading : null, MasterCard, InputDock, Frame.Stretch ? Width : Math.Min(Width, _miniActive?350*_uiScale+OuterBorderMargin:PreferredWidth), _uiScale, MinHeight, limit,
             barHeight: RootContentGrid.RowDefinitions[Grid.GetRow(TopBarBorder)].Height.Value,
             deviceHeight: _miniActive ? 0 : mixer ? null : ContentHeight.Devices(ActiveDevicesList, OtherDisabledList,
                 DisabledExpander, NoActiveDevicesText));
@@ -1141,7 +1160,7 @@ public partial class MainWindow : Window
             _masterDeviceId = master.HasDevice ? master.DeviceId : null;
             _masterDeviceTitle = master.DeviceTitle;
 
-            MasterDeviceName.Text = master.DeviceTitle;
+            DeviceCaption.Show(MasterDeviceName,master,_settings.HideProvider);
             MasterLoudnessButton.ToolTip = master.IsLoudnessEqEnabled ? Loc.Instance.LoudnessOnTooltip : Loc.Instance.LoudnessOffTooltip;
             if (_lastLoudness != master.IsLoudnessEqEnabled)
             {
@@ -1170,13 +1189,14 @@ public partial class MainWindow : Window
             MainMicCard.IsEnabled = mic.HasDevice;
             if (!mic.HasDevice)
             {
+                MainMicDeviceName.ToolTip=null;
                 MainMicDeviceName.Text = Loc.Instance.NoActiveMicShort;
                 MainMicSlider.Value = 0;
                 ApplyMicVisuals(0, true);
             }
             if (mic.HasDevice)
             {
-                MainMicDeviceName.Text = mic.DeviceTitle;
+                DeviceCaption.Show(MainMicDeviceName,mic,_settings.HideProvider);
                 MainMicSlider.Value = mic.VolumePercent;
                 ApplyMicVisuals(mic.VolumePercent, mic.IsMuted);
             }
@@ -1363,13 +1383,14 @@ public partial class MainWindow : Window
         MasterCard.Visibility = !_miniActive && TabInput.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
         MainMicSection.Visibility = TabInput.IsChecked == true || (TabMixer.IsChecked == true && _micHasDevice)
             ? Visibility.Visible : Visibility.Collapsed;
-        MainMicHeading.Visibility = TabMixer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        MainMicHeading.Visibility = Visibility.Collapsed;
         ApplyMiniVisibility();
         // The last list item already includes its own bottom spacing.
         MasterCard.Margin = _miniActive ? new Thickness(0) : CardGap(order.Speaker);
 
         static Thickness CardGap(int row) => row == 0 ? new(0,0,0,9) : new(0,9,0,0);
         MoveSection(AppStack, MainHiddenAppsExpander, reverse);
+        PlaceMicrophone(reverse);
         MoveSection(DeviceStack, DisabledExpander, reverse);
     }
 
@@ -1415,9 +1436,10 @@ public partial class MainWindow : Window
         MediaVolume.ApplyLabels(_settings.MiniPlayer ? SurfaceMode.Mini : SurfaceMode.Main,_settings,MasterHeader,MasterDeviceName,
             MasterPercentText,MasterInlinePercent);
         ContentHeight.InvalidatePath(MasterHeader,MasterCard);
+        Media.ApplyPlayers(_settings);
         MediaButtons.Configure(Media, _settings);
         MiniSignalMeterCheck.IsEnabled=_settings.SignalMeters;
-        MiniTitleAboveCheck.IsEnabled=StandardTitleAboveCheck.IsEnabled=ScrollMediaTitleCheck.IsEnabled=_settings.MediaCommands;
+        ScrollMediaTitleCheck.IsEnabled=_settings.MediaCommands;
         ArtworkCheck.IsEnabled = _settings.MediaCommands;
         MediaSeekCheck.IsEnabled=_settings.MediaCommands;
         HideSeekUntilHoverCheck.IsEnabled=_settings.MediaCommands && _settings.MediaSeek;
@@ -1427,6 +1449,7 @@ public partial class MainWindow : Window
         SetMiniMode(_settings.MiniPlayer);
         if (!changingMode && IsLoaded && (_miniActive || IsVisible)) ApplyUiScale(_uiScale,false);
         ConfigureMeters();
+        UpdateMixerSelectors();
         _tabs?.Set(_settings.MainTabs,_settings.HideMiniLabel);
         Percentage.Apply(this,_settings.Percent(Mode));
         ApplyGlass();
@@ -1489,7 +1512,7 @@ public partial class MainWindow : Window
         MasterCard.BorderThickness=enabled?new Thickness(0):new Thickness(1);
         MasterCard.CornerRadius=new CornerRadius(enabled?13:10);
         MasterCard.SetResourceReference(Border.BackgroundProperty,enabled?"WindowBgBrush":"CardBgBrush");
-        TopBarBorder.SetResourceReference(Border.BackgroundProperty,enabled?"WindowBgBrush":"TopBarBgBrush");
+        TopBarBorder.Background=Brushes.Transparent;
         MasterCard.Padding = enabled ? new Thickness(8, 5, 8, 5) : new Thickness(10, 8, 10, 8);
 
         if (enabled)
@@ -1520,14 +1543,7 @@ public partial class MainWindow : Window
 
     private void MiniDevices_Click(object sender, RoutedEventArgs e)
     {
-        if (_audioManager == null || sender is not Button button) return;
-        var menu = new ContextMenu { PlacementTarget = button, Style=(Style)FindResource("DarkContextMenuStyle"),
-            LayoutTransform=new ScaleTransform(_uiScale,_uiScale), MaxHeight=320 };
-        FillDevices(menu,sender==MiniMicButton);
-        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = Loc.Instance.NoActiveDevicesText, IsEnabled = false });
-        menu.Closed += (_, _) => { menu.Items.Clear(); menu.PlacementTarget = null; };
-        HoldMenu(this,menu);
-        menu.IsOpen = true;
+        if(sender is Button button)OpenPicker(this,button,button==MiniMicButton || button==MicPicker,_uiScale);
     }
 
     private async void MasterLoudness_Click(object sender, RoutedEventArgs e)

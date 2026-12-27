@@ -17,7 +17,7 @@ public sealed record MasterVolumeInfo(
     int VolumePercent,
     bool IsMuted,
     bool HasDevice,
-    bool IsLoudnessEqEnabled);
+    bool IsLoudnessEqEnabled, string Provider="");
 
 public sealed record AppSessionSnapshot(
     uint ProcessId,
@@ -1005,7 +1005,7 @@ public sealed partial class AudioManager : IDisposable
     private MasterVolumeInfo ReadVolumeFromDevice(IMMDevice device, EDataFlow flow, bool includeLoudness)
     {
         device.GetId(out string id);
-        var (title, _) = SplitDeviceName(GetFriendlyName(device));
+        var (title, provider) = SplitDeviceName(GetFriendlyName(device));
         bool loudnessOn = includeLoudness && flow == EDataFlow.eRender && GetLoudnessEqualization(device, id);
 
         Guid iid = IID_IAudioEndpointVolume;
@@ -1015,7 +1015,7 @@ public sealed partial class AudioManager : IDisposable
             {
                 vol.GetMasterVolumeLevelScalar(out float scalar);
                 vol.GetMute(out bool muted);
-                return new MasterVolumeInfo(id, title, (int)Math.Round(scalar * 100f), muted, true, loudnessOn);
+                return new MasterVolumeInfo(id, title, (int)Math.Round(scalar * 100f), muted, true, loudnessOn,provider);
             }
             finally
             {
@@ -1024,7 +1024,7 @@ public sealed partial class AudioManager : IDisposable
         }
 
         ReleaseAcquired(obj);
-        return new MasterVolumeInfo(id, title, 0, false, false, loudnessOn);
+        return new MasterVolumeInfo(id, title, 0, false, false, loudnessOn,provider);
     }
 
     private void SetEndpointVolumeByRole(EDataFlow flow, ERole role, int percent)
@@ -1941,15 +1941,7 @@ public sealed partial class AudioManager : IDisposable
         }
     }
 
-    private static (string Title, string Subtitle) SplitDeviceName(string fullName)
-    {
-        int open = fullName.LastIndexOf('(');
-        int close = fullName.LastIndexOf(')');
-        if (open > 0 && close == fullName.Length - 1 && close > open + 1)
-            return (fullName[..open].Trim(), fullName[(open + 1)..close].Trim());
-
-        return (fullName, string.Empty);
-    }
+    private static (string Title, string Subtitle) SplitDeviceName(string fullName) => EndpointName.Split(fullName);
 
     // Balance a single COM acquisition. Multiple queries can return the same RCW.
     private static void ReleaseAcquired(object? comObj)

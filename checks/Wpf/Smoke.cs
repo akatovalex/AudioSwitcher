@@ -54,7 +54,7 @@ internal static class Smoke
             if (((TextBlock)main.FindName("MainMicHeading")).Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Extra microphone heading.");
             var styles = (UniformGrid)main.FindName("IconChoices");
-            if (styles.Children.Count != 5 || styles.Children.Cast<RadioButton>().Any(b => b.Content is not Image { Source: not null }))
+            if (styles.Children.Count != Enum.GetValues<IconKind>().Length || styles.Children.Cast<RadioButton>().Any(b => b.Content is not Image { Source: not null }))
                 throw new InvalidOperationException("Incomplete icon picker.");
             if (flyout.FindName("TrayFooter") == null || main.Icon == null)
                 throw new InvalidOperationException("Missing tray footer or application icon.");
@@ -79,6 +79,7 @@ internal static class Smoke
             CheckTabSizing(main, flyout);
             CheckMiniAndMedia(main);
             CheckTransportLayout();
+            CheckPlayerProfiles();
             if (args is ["--screenshots", var path]) Screenshots.Write(path);
             Console.WriteLine("WPF windows, settings, icons and scale template loaded.");
         }
@@ -86,6 +87,45 @@ internal static class Smoke
     }
 
     // Use detached visuals so no real media session or registry mutation is needed.
+    private static void CheckPlayerProfiles()
+    {
+        var settings=new AppSettings{UiScale=1};
+        var main=new MainWindow(settings);
+        var tray=new TrayFlyoutWindow(main);
+        main.ApplyTabSelection("Mixer");
+        tray.ApplyTabLayout(TrayFlyoutMode.Mixer);
+        if(main.MainMicSection.Parent!=main.AppStack || main.MicPicker.Visibility!=Visibility.Visible ||
+           main.OutputPicker.Visibility!=Visibility.Visible || tray.TrayMicPicker.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Mixer must scroll the microphone and expose device menus.");
+        settings.Layout(PlayerPlace.Mixer).Hidden=true;
+        settings.MixerSelectors=false;
+        main.ApplyNewSettings();
+        if(main.MediaButtons.Visibility!=Visibility.Collapsed || main.MicPicker.Visibility!=Visibility.Collapsed ||
+           tray.TrayMedia.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Main and tray mixer settings were coupled.");
+        main.ApplyTabSelection("Output");
+        if(main.MediaButtons.Visibility!=Visibility.Visible)throw new InvalidOperationException("Output player incorrectly hidden.");
+        main.ApplyTabSelection("Input");
+        if(main.MainMicSection.Parent!=main.InputDock || main.InputDock.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("Input device card was not restored.");
+        foreach(var preset in Enum.GetValues<PlayerWidthPreset>())
+        {
+            settings.MiniWidthPreset=preset;
+            settings.MiniPlayer=true;
+            main.ApplyNewSettings();
+            if(main.Width!=settings.MiniInnerWidth+8)throw new InvalidOperationException("Unexpected preset width.");
+            settings.MiniPlayer=false;
+            main.ApplyNewSettings();
+        }
+        ThemeManager.SetTheme("NewYear");
+        if(!Equals(Application.Current.Resources["HolidayVisibility"],Visibility.Visible))
+            throw new InvalidOperationException("Holiday theme not active.");
+        ThemeManager.SetTheme("Dark");
+        if(!Equals(Application.Current.Resources["HolidayVisibility"],Visibility.Collapsed))
+            throw new InvalidOperationException("Decorations remain on another theme.");
+        Console.WriteLine("Per-surface players, device selectors, mini widths and holiday theme verified.");
+    }
+
     private static void CheckTransportLayout()
     {
         // A detached visual has no presentation source driving its next measure.
@@ -105,12 +145,16 @@ internal static class Smoke
         var tray=new TrayFlyoutWindow(window);
         foreach (bool compact in new[]{false,true})
         foreach (bool above in new[]{false,true})
+        foreach (bool inline in new[]{true,false})
         foreach (bool wide in new[]{true,false})
         {
             options.MainWideSeek=options.TrayWideSeek=options.MiniWideSeek=wide;
             options.MiniPlayer=compact;
-            options.MiniTitleAbove=compact ? above : !above;
-            options.StandardTitleAbove=compact ? !above : above;
+            foreach(var place in Enum.GetValues<PlayerPlace>())
+            {
+                options.Layout(place).Above=above;
+                options.Layout(place).OneLine=inline;
+            }
             window.ApplyNewSettings();
             tray.ApplyMediaSettings();
             tray.ApplyTabLayout(compact ? TrayFlyoutMode.Mini : TrayFlyoutMode.Audio);
@@ -125,6 +169,19 @@ internal static class Smoke
                 strip.PositionText.Text="1:02";
                 strip.DurationText.Text="3:57";
                 Layout(host,strip,width);
+                strip.AlignTransport();
+                Layout(host,strip,width);
+                if((strip.TitleLine.Orientation==Orientation.Horizontal)!=inline ||
+                   (strip.ArtistSeparator.Visibility==Visibility.Visible)!=inline)
+                    throw new InvalidOperationException("Artist layout did not follow the selected player.");
+                var action=main?window.MasterLoudnessButton:tray.TrayMasterLoudnessBtn;
+                if(action.Visibility==Visibility.Visible)
+                {
+                    double commandY=strip.Commands.TranslatePoint(new Point(0,strip.Commands.ActualHeight/2),host).Y;
+                    double actionY=action.TranslatePoint(new Point(0,action.ActualHeight/2),host).Y;
+                    if(Math.Abs(commandY-actionY)>1.5)
+                        throw new InvalidOperationException($"Loudness offset {actionY-commandY:F2} in {label}");
+                }
 
                 double viewport=strip.TitleClip.ActualWidth;
                 double line=strip.TitleLine.ActualWidth;
@@ -231,8 +288,8 @@ internal static class Smoke
             main.MasterHeader.Visibility!=Visibility.Visible || main.MasterInlinePercent.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Idle player must hide artwork and seek and keep the default top percentage.");
         media.Display("Track","Artist",true,null,true);
-        if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height!=48 || Grid.GetRow(media.Commands)!=1 ||
-            media.TitleLine.Orientation!=Orientation.Horizontal || media.ArtistSeparator.Visibility!=Visibility.Visible)
+        if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height!=PlayerMetrics.Row(true,true,false,false) || Grid.GetRow(media.Commands)!=1 ||
+            media.TitleLine.Orientation!=Orientation.Vertical || media.ArtistSeparator.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Missing mini cover or caption above commands.");
         var logo=new System.Windows.Media.DrawingImage();
         media.Display("Track","Artist",true,null,true,logo);
@@ -264,7 +321,8 @@ internal static class Smoke
         settings.EmptyHeight=EmptyPlayer.Auto;
         media.SetEdge(false);
         media.Display("Track","Artist",true,null,true);
-        settings.MiniTitleAbove=false;
+        settings.Layout(PlayerPlace.Mini).Above=false;
+        settings.Layout(PlayerPlace.Mini).OneLine=true;
         settings.MiniSignalMeter=false;
         settings.ScrollMediaTitle=false;
         main.MasterMeterTransform.ScaleX=.75;
@@ -272,7 +330,7 @@ internal static class Smoke
         if (media.Surface.Height!=34 || Grid.GetRow(media.Commands)!=0 || main.MasterMeterTransform.ScaleX!=0 ||
             media.TitleRepeat.Visibility!=Visibility.Collapsed)
             throw new InvalidOperationException("Compact line, static caption or disabled mini meter.");
-        settings.MiniTitleAbove=settings.MiniSignalMeter=settings.ScrollMediaTitle=true;
+        settings.Layout(PlayerPlace.Mini).Above=settings.MiniSignalMeter=settings.ScrollMediaTitle=true;
         main.ApplyNewSettings();
         if (Grid.GetRow(media.Commands)!=1) throw new InvalidOperationException("Mini caption setting not restored.");
         var demo=new System.Windows.Media.DrawingImage();
@@ -382,6 +440,8 @@ internal static class Smoke
             main.Settings.ReverseOrder = reverse;
             main.DisabledExpander.IsExpanded = false;
             main.ApplyTabSelection("Mixer");
+            if (main.AppsHeading.Visibility != Visibility.Collapsed || main.MainMicHeading.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Unexpected mixer headings.");
             double small = main.MeasureTabHeight(1000);
             Arrange(main, main.Width, small);
             main.ApplyTabSelection("Output");
@@ -394,9 +454,23 @@ internal static class Smoke
             VerifyList(main, main.DeviceStack, main.Width, audio);
             main.DisabledExpander.IsExpanded = true;
             double expanded = main.MeasureTabHeight(1000);
-            if (expanded < audio + 100)
+            if (expanded <= audio)
                 throw new InvalidOperationException($"Missing expanded rows. Collapsed={audio}, expanded={expanded}.");
             VerifyList(main, main.DeviceStack, main.Width, expanded);
+            // Verify the actual expanded rows, not an arbitrary height increment.
+            var offline = main.OtherDisabledList;
+            var viewport = (ScrollViewer)main.DeviceStack.Parent;
+            if (offline.Items.Count != 2 || !main.DisabledExpander.IsExpanded)
+                throw new InvalidOperationException("Missing expanded device items.");
+            for (int i = 0; i < offline.Items.Count; i++)
+            {
+                if (offline.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement row ||
+                    row.Visibility != Visibility.Visible || row.ActualHeight <= 0)
+                    throw new InvalidOperationException($"Missing expanded device row {i}.");
+                double y = row.TranslatePoint(new Point(), viewport).Y;
+                if (y < -1 || y + row.ActualHeight > viewport.ActualHeight + 1)
+                    throw new InvalidOperationException($"Clipped expanded device row {i}: y={y}, height={row.ActualHeight}.");
+            }
             main.ApplyTabSelection("Input");
             main.ActiveDevicesList.ItemsSource = Rows(3, true);
             double inputs = main.MeasureTabHeight(1000);
@@ -423,6 +497,8 @@ internal static class Smoke
             flyout.RefreshIfVisible(zoom);
             double width = 350 * zoom + 8;
             flyout.ApplyTabLayout(TrayFlyoutMode.Mixer);
+            if (flyout.TrayAppsHeading.Visibility != Visibility.Collapsed || flyout.TrayMicHeading.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Unexpected tray mixer headings.");
             // Compare settled layout at the same scale and content, including at 80%.
             double MeasureMixer(string phase)
             {

@@ -99,6 +99,7 @@ public sealed partial class Loc : INotifyPropertyChanged
     public string IconSpeaker => _isEn ? "Speaker" : "Динамик";
     public string IconWave => _isEn ? "Wave" : "Волна";
     public string IconDial => _isEn ? "Dial" : "Регулятор";
+    public string IconTree => _isEn ? "Holiday tree" : "Ёлочка";
     public string IconClassic => _isEn ? "Classic" : "Классика";
     public string CloseTooltip => _isEn ? "Close" : "Закрыть";
     public string DragReorderTooltip => _isEn ? "Drag to reorder" : "Перетащить для изменения порядка";
