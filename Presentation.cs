@@ -37,9 +37,11 @@ internal sealed class TabLayout
         ((Grid)view.Parent).SizeChanged+=(_,_)=>Refresh();
         view.Loaded+=(_,_)=>Refresh();
     }
-    internal void Set(TabView mode)
+    private bool _hideMini;
+    internal void Set(TabView mode,bool hideMini=false)
     {
         _mode=mode;
+        _hideMini=hideMini;
         _need=0;
         Refresh();
     }
@@ -55,7 +57,7 @@ internal sealed class TabLayout
                 var textWidth=new FormattedText(label.Text,System.Globalization.CultureInfo.CurrentUICulture,
                     FlowDirection.LeftToRight,new Typeface(label.FontFamily,label.FontStyle,label.FontWeight,label.FontStretch),
                     label.FontSize,Brushes.Black,VisualTreeHelper.GetDpi(label).PixelsPerDip).Width;
-                _need+=textWidth+36;
+                _need+=(_hideMini && button==_buttons[^1]?0:textWidth)+36;
             }
         }
         double width=LayoutInformation.GetLayoutSlot(_view).Width;
@@ -66,7 +68,8 @@ internal sealed class TabLayout
             foreach (FrameworkElement item in row.Children)
             {
                 bool label=item is TextBlock;
-                item.Visibility=(label?_compact:_mode==TabView.Text)?Visibility.Collapsed:Visibility.Visible;
+                bool iconOnly=_hideMini && button==_buttons[^1];
+                item.Visibility=(label?(_compact || iconOnly):(_mode==TabView.Text && !iconOnly))?Visibility.Collapsed:Visibility.Visible;
                 if(label) item.Margin=new Thickness(_mode==TabView.Text?0:3,0,0,0);
             }
         }

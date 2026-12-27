@@ -49,9 +49,9 @@ public partial class MainWindow
             int tolerance=(int)Math.Ceiling(8*System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX);
             point.EdgeX=SavedDisplay.Edge(r.Left-d.Left,d.Width,width,tolerance);
             point.EdgeY=SavedDisplay.Edge(r.Top-d.Top,d.Height,height,tolerance);
-            bool tiled=ShellArranged(hwnd) || _externalPlacement &&
+            bool tiled=!IsWide && (ShellArranged(hwnd) || _externalPlacement &&
                 (point.EdgeX!=0 || point.EdgeY!=0 || height>=d.Height-tolerance || width>=d.Width-tolerance ||
-                 _settings.MiniDisplay?.HasTile==true);
+                 _settings.MiniDisplay?.HasTile==true));
             if (tiled && d.Width>0 && d.Height>0)
             {
                 point.TileWidth=Math.Min(1,width/(double)d.Width);
@@ -71,8 +71,9 @@ public partial class MainWindow
         int version=++_placementVersion;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
+            if(version!=_placementVersion)return;
             _restoreQueued = false;
-            if (version!=_placementVersion || !IsVisible || WindowState != WindowState.Normal || _nativeMove) return;
+            if (!IsVisible || WindowState != WindowState.Normal || _nativeMove) return;
             if (!Following && _miniActive && ModePoint?.HasTile==true) _externalPlacement=true;
             ApplyDisplayScale(ModeDisplay());
             FitContent();
@@ -157,6 +158,7 @@ public partial class MainWindow
         {
             case 0x0231: // WM_ENTERSIZEMOVE
                 ++_placementVersion;
+                _restoreQueued=false;
                 _nativeMove = true;
                 _nativeResize = false;
                 break;
@@ -168,6 +170,9 @@ public partial class MainWindow
                 _tabBottom = null;
                 if (_nativeResize && WindowState == WindowState.Normal)
                 {
+                    var display=DisplayInfo.For(this);
+                    if(Math.Abs(ActualWidth*System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX-display.Width)>3 &&
+                        Frame.FullWidths.Remove(display.Id))_lastWideDisplay=null;
                     _manualHeightOverride = true;
                     if (_miniActive) _settings.MiniHeight = LayoutOrder.ValidMiniHeight(ActualHeight / _uiScale);
                 }
@@ -189,13 +194,13 @@ public partial class MainWindow
                 if (Locked) RecoverMonitor(); else if (IsVisible) RestoreModePosition();
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded,RefreshTrayDisplay);
                 break;
-            case 0x0003 when !_nativeMove && IsVisible && IsLoaded && !_restoreQueued && (_settings.ScaleByDisplay || _miniActive):
+            case 0x0003 when !_nativeMove && IsVisible && IsLoaded && !_restoreQueued && (_settings.ScaleByDisplay || _miniActive || Frame.FullWidths.Count>0):
                 if (!_monitorUpdatePending)
                 {
                     _monitorUpdatePending=true;
                     Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => {
                         _monitorUpdatePending=false;
-                        if (!_nativeMove && IsVisible && !_restoreQueued) { ApplyDisplayScale(DisplayInfo.For(this)); RefreshEdge(); }
+                        if (!_nativeMove && IsVisible && !_restoreQueued) { ApplyDisplayScale(DisplayInfo.For(this)); RefreshEdge(); QueueAdapt(); }
                     });
                 }
                 break;

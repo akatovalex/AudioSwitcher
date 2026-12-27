@@ -172,12 +172,13 @@ public enum PercentMode { Above, Right, Off }
 public enum EmptyPlayer { Auto, Dynamic, Fixed, Controls }
 public enum TabView { Both, Icons, Text, Auto }
 public enum ContentDock { Auto, Top, Center, Bottom }
-public enum WindowSizing { Free, Content }
+public enum WindowSizing { Free, Content, Custom }
 
 public sealed class GlassOptions
 {
     public bool Enabled { get; set; }
-    private int _opacity=70, _blur=30;
+    private int _opacity=70, _blur=30, _controls=90;
+    public int Controls {get=>_controls;set=>_controls=Math.Clamp(value,55,100);}
     public int Opacity { get=>_opacity; set=>_opacity=Math.Clamp(value,25,100); }
     public int Blur { get=>_blur; set=>_blur=Math.Clamp(value,0,100); }
 }
@@ -235,6 +236,8 @@ public sealed partial class AppSettings
         if(!Enum.IsDefined(MainPercent)) MainPercent=default;
         if(!Enum.IsDefined(TrayPercent)) TrayPercent=default;
         MiniPercent=Enum.IsDefined(MiniPercent) ? MiniPercent : default;
+        DesktopFrame.Normalize(); PlayerFrame.Normalize();
+        if(!Enum.IsDefined(SeekColor))SeekColor=default;
         Language=Language?.ToUpperInvariant() switch {"EN"=>"EN","RU"=>"RU",_=>"Auto"};
     }
     internal static string ResolveLanguage(string? preference,string system)
@@ -258,13 +261,16 @@ internal static class ViewPolicy
         return Math.Min(Math.Min(Math.Abs((double)x),Math.Abs((double)y)),
             Math.Min(Math.Abs((double)areaW-x-w),Math.Abs((double)areaH-y-h)))<=tolerance;
     }
-    internal static double Height(bool mini,bool active,bool edge,bool cover,bool above,bool seek,AppSettings s)
+    internal static double Height(bool mini,bool active,bool edge,bool cover,bool above,bool seek,AppSettings s,SurfaceMode mode=SurfaceMode.Mini)
     {
         if(!s.MediaCommands) return 0;
-        if(!mini) return (above?52:42)+(seek?18:0);
-        bool reserve=Reserve(s.EmptyHeight,edge);
-        if(!active && !reserve) return 0;
-        double rows=((reserve?s.MiniTitleAbove:above)?48:34)+((reserve?s.MediaSeek:seek)?18:0);
-        return Math.Max(rows,(reserve?s.MediaArtwork:cover)?s.CoverSize:0);
+        if(!mini && mode==SurfaceMode.Mini)mode=SurfaceMode.Main;
+        bool reserve=mini && Reserve(s.EmptyHeight,edge);
+        if(mini && !active && !reserve)return 0;
+        bool top=reserve?s.MiniTitleAbove:above;
+        double row=mini?(top?48:34):(top?52:42);
+        double timeline=(reserve?s.MediaSeek:seek)?18:0;
+        double square=(reserve?s.MediaArtwork:cover)?s.Cover(mode):0;
+        return s.WideSeek(mode)?Math.Max(row,square)+timeline:Math.Max(row+timeline,square);
     }
 }

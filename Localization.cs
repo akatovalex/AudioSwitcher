@@ -110,7 +110,7 @@ public sealed partial class Loc : INotifyPropertyChanged
     public string FavoriteTooltip => _isEn ? "Favorite" : "Избранное";
     public string HideAppTooltip => _isEn ? "Hide application" : "Скрыть приложение";
     public string ShowAppTooltip => _isEn ? "Show application" : "Показать приложение";
-    public string ResetScaleTooltip => _isEn ? "Reset scale to 100%" : "Сбросить масштаб на 100%";
+    public string ResetScaleTooltip => _isEn ? "Reset scale to 120%" : "Сбросить масштаб на 120%";
 
     public string ScaleLabel => _isEn ? "Scale" : "Масштаб";
     public string TestSound => _isEn ? "Test sound" : "Проверить звук";

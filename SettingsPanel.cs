@@ -83,28 +83,29 @@ public partial class MainWindow
         {
             var unified=_settings.UnifiedScale;
             ScaleTitle.SetBinding(TextBlock.TextProperty,new Binding(unified ? "ScaleLabel" : "MainScale"){Source=Loc.Instance});
-            TrayScaleSlider.IsEnabled=MiniScaleSlider.IsEnabled=TrayScaleResetBtn.IsEnabled=MiniScaleResetBtn.IsEnabled=!unified;
             TrayScaleTitle.Opacity=MiniScaleTitle.Opacity=TrayScaleSlider.Opacity=MiniScaleSlider.Opacity=unified ? .55 : 1;
             SyncValue(ScaleSlider,ScaleResetBtn,SurfaceMode.Main);
             SyncValue(TrayScaleSlider,TrayScaleResetBtn,SurfaceMode.Tray);
             SyncValue(MiniScaleSlider,MiniScaleResetBtn,SurfaceMode.Mini);
         }
         finally { _syncScale=false; }
-        ScaleSlider.IsEnabled=ScaleResetBtn.IsEnabled=UnifiedScaleCheck.IsEnabled=ScaleByDisplayCheck.IsEnabled=!Locked;
-        if(Locked) TrayScaleSlider.IsEnabled=MiniScaleSlider.IsEnabled=TrayScaleResetBtn.IsEnabled=MiniScaleResetBtn.IsEnabled=false;
+        UnifiedScaleCheck.IsEnabled=ScaleByDisplayCheck.IsEnabled=!_settings.DesktopFrame.Locked && !_settings.PlayerFrame.Locked;
+        ScaleSlider.IsEnabled=ScaleResetBtn.IsEnabled=_settings.MayScale(SurfaceMode.Main);
+        TrayScaleSlider.IsEnabled=TrayScaleResetBtn.IsEnabled=_settings.MayScale(SurfaceMode.Tray);
+        MiniScaleSlider.IsEnabled=MiniScaleResetBtn.IsEnabled=_settings.MayScale(SurfaceMode.Mini);
 
         void SyncValue(VolumeSlider slider,Button button,SurfaceMode surface)
         {
             slider.Value=Math.Round(100*_settings.ScaleFor(surface,_editDisplay));
-            button.Content=$"{slider.Value:0}%";
+            button.Content=Mark($"{slider.Value:0}%",slider.Value!=120);
         }
     }
 
     private void ScaleSlider_ValueChanged(object sender,RoutedPropertyChangedEventArgs<double> e)
     {
         if (_syncScale || _isUpdatingUi || !IsInitialized || sender is not VolumeSlider slider) return;
-        if(Locked){SyncScale(); return;}
         var mode=slider==TrayScaleSlider ? SurfaceMode.Tray : slider==MiniScaleSlider ? SurfaceMode.Mini : SurfaceMode.Main;
+        if(!_settings.MayScale(mode)){SyncScale();return;}
         _settings.SetScale(mode,_editDisplay,e.NewValue/100);
         SyncScale();
         if (slider.IsMouseCaptured) _pendingPopupScaleUpdate=true;
@@ -113,9 +114,8 @@ public partial class MainWindow
 
     private void CommitScale()
     {
-        if(Locked) { _pendingPopupScaleUpdate=false; SyncScale(); return; }
         var view=IsVisible ? DisplayInfo.For(this) : ModeDisplay();
-        if (_settings.ScaleFor(Mode,view.Key)!=_uiScale)
+        if (!Locked && _settings.ScaleFor(Mode,view.Key)!=_uiScale)
         {
             _manualHeightOverride=false;
             ApplyUiScale(_settings.ScaleFor(Mode,view.Key), IsVisible);
@@ -132,6 +132,6 @@ public partial class MainWindow
     private void ScaleReset_Click(object sender,RoutedEventArgs e)
     {
         var slider=sender==TrayScaleResetBtn ? TrayScaleSlider : sender==MiniScaleResetBtn ? MiniScaleSlider : ScaleSlider;
-        slider.Value=100;
+        slider.Value=120;
     }
 }

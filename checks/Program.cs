@@ -107,7 +107,7 @@ Check(mainCode.Contains("PowerModes.Resume") && mainCode.Contains("_invalidateDe
 Check(mainCode.Contains("if (!IsLoaded || _miniActive || _isUpdatingUi) return;"), "Mini mode tab guard");
 XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 var strip = XDocument.Load("MediaStrip.xaml");
-Check(Find(strip,"Commands").Elements().Select(el=>(string?)el.Attribute("Tag")).SequenceEqual(new[]{"177","179","176"}),"Media key order");
+Check(Find(strip,"TransportKeys").Elements().Where(el=>el.Attribute("Tag")!=null).Select(el=>(string?)el.Attribute("Tag")).SequenceEqual(new[]{"177","179","176"}),"Media key order");
 Check((int)Find(strip,"Artwork").Attribute("Width")! <= 52 && (int)Find(strip,"Artwork").Attribute("Height")! <= 52,"Compact artwork");
 Check(mainCode.Contains("MiddleClick += OnTrayMiddleClick") && mainCode.Contains("MiddleClick -= OnTrayMiddleClick") && File.ReadAllText("TrayCommands.cs").Contains("MouseButton.Middle"),"Middle mouse wiring");
 Check(mainCode.Contains("private void OnLanguageChanged()\n    {\n        if (_isExplicitExit) return;\n        RefreshJumpList();"), "Jump List follows language changes");
@@ -187,7 +187,7 @@ Check((string?)Find(main,"MasterSlider").Attribute("RailHeight")=="7" &&
 Check(Find(main,"MiniToggle").ElementsBeforeSelf().Last()==Find(main,"TabInput") &&
       Find(main,"MiniToggle").Parent!=Find(main,"PinButton").Parent, "Fourth main action");
 Check(Find(tray,"TrayMini").ElementsBeforeSelf().Last()==Find(tray,"NavMicrophones"), "Fourth tray action");
-Check(Find(main,"Pages").Elements().Count()==8 && Find(main,"PageButtons").Elements().Count()==8,"Settings pages");
+Check(Find(main,"Pages").Elements().Count()==9 && Find(main,"PageButtons").Elements().Count()==9,"Settings pages");
 Check(Find(main,"MiniMicButton").Attribute("Click")?.Value=="MiniDevices_Click","Mini microphone menu");
 Check(Find(strip,"SeekBar").Attribute("DragFinished")?.Value=="PositionFinished" &&
     Find(strip,"SeekBar").Attribute("RailHeight")?.Value=="2","Playback controls");
@@ -554,6 +554,101 @@ retryQueue.Post(a, 20);
 Check(recovered.Wait(3000), "New writer handles subsequent command");
 retryQueue.Dispose();
 Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
+// 1.3.3 migration, layout, media arbitration and optional local diagnostics.
+{
+    var pref=new AppSettings();
+    Check(pref.UiScale==1.2 && !pref.LogErrors && !pref.DetailedDiagnostics && !pref.AllowSeekRepeat &&
+        !pref.DesktopFrame.Stretch && !pref.PlayerFrame.Stretch && pref.SeekColor==TimelineColor.Neutral,
+        "New installations use conservative media defaults");
+    var oldView=JsonSerializer.Deserialize<AppSettings>("""{"UiScale":1,"GeometryLocked":true,"LimitGrowth":true,"CoverSize":52}""")!;
+    oldView.NormalizeView();
+    Check(oldView.UiScale==1 && oldView.PlayerFrame.Locked && oldView.DesktopFrame.Locked &&
+        oldView.DesktopFrame.Rule(true)==AxisRule.Maximum && oldView.Cover(SurfaceMode.Mini)==52,"Legacy lock, cap and explicit scale");
+    oldView.PlayerFrame.Locked=false;
+    oldView.PlayerFrame.Width=AxisRule.Minimum;
+    oldView.PlayerFrame.FullWidths["screen 2"]=383;
+    oldView.DesktopFrame.Height=AxisRule.Exact;
+    var migrated=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(oldView))!;
+    migrated.NormalizeView();
+    Check(!migrated.PlayerFrame.Locked && migrated.DesktopFrame.Locked && migrated.PlayerFrame.Rule(true)==AxisRule.Minimum &&
+          migrated.PlayerFrame.Rule(true,true)==AxisRule.Free && migrated.DesktopFrame.FullWidths.Count==0 &&
+          migrated.PlayerFrame.FullWidths["screen 2"]==383 && migrated.DesktopFrame.Rule(false)==AxisRule.Exact,"Independent frame state");
+    foreach(var rule in Enum.GetValues<AxisRule>())
+    foreach(int available in new[]{100,350,500,1900})
+    foreach(int cur in new[]{90,265,400,1500})
+    {
+        int target=rule switch{AxisRule.Free=>cur,AxisRule.Minimum=>Math.Max(400,cur),AxisRule.Maximum=>Math.Min(400,cur),_=>400};
+        Check(FrameOptions.Bound(rule,cur,400,220,available)==Math.Min(available,Math.Max(220,target)),"Constrain single axis");
+    }
+    foreach(bool desktopLock in new[]{true,false})
+    foreach(bool playerLock in new[]{true,false})
+    {
+        pref.DesktopFrame.Locked=desktopLock;
+        pref.PlayerFrame.Locked=playerLock;
+        pref.UnifiedScale=true;
+        Check(pref.MayScale(SurfaceMode.Main)==(!desktopLock && !playerLock) &&
+            !pref.MayScale(SurfaceMode.Tray) && !pref.MayScale(SurfaceMode.Mini),"Common scale must respect either lock");
+        pref.UnifiedScale=false;
+        Check(pref.MayScale(SurfaceMode.Main)!=desktopLock && pref.MayScale(SurfaceMode.Tray) &&
+            pref.MayScale(SurfaceMode.Mini)!=playerLock,"Without a shared scale each lock protects only its mode");
+    }
+    pref.TrayCover=999;pref.MainCover=4;
+    Check(pref.MainCover==32 && pref.TrayCover==72 && pref.CoverSize==60,"Cover sizes are independent");
+    foreach(var surface in Enum.GetValues<SurfaceMode>())
+    {
+        bool mini=surface==SurfaceMode.Mini;
+        Check(pref.WideSeek(surface) && pref.Glass(surface).Controls==90,"Surface defaults");
+        pref.SetWideSeek(surface,false);
+        double side=ViewPolicy.Height(mini,true,false,true,true,true,pref,surface);
+        pref.SetWideSeek(surface,true);
+        double full=ViewPolicy.Height(mini,true,false,true,true,true,pref,surface);
+        Check(full==Math.Max(mini?48:52,pref.Cover(surface))+18 && side==Math.Max(mini?66:70,pref.Cover(surface)),"No cover and timeline collision");
+    }
+    pref.LogErrors=true;pref.LaunchOnLogin=true;pref.HiddenApps.Add("example");
+    pref.DesktopFrame.Locked=true;
+    pref.Reset(false);
+    Check(pref.HiddenApps.Single()=="example" && pref.LaunchOnLogin==true && !pref.LogErrors &&
+        !pref.DesktopFrame.Locked && pref.TrayCover==40 && pref.UiScale==1.2,"Keep library on preferences reset");
+    pref.Reset(true);
+    Check(pref.LaunchOnLogin==false && pref.HiddenApps.Count==0,"Full reset");
+    int Pick(int current,int last,int pin,int started,int playing,int paused)=>PlaybackPolicy.Select(2,current,last,pin,started,i=>i==playing,i=>i==paused);
+    Check(Pick(0,1,-1,-1,-1,1)==1,"Keep the paused Edge session even if Windows selects stopped Chrome");
+    Check(Pick(1,0,-1,-1,-1,0)==0,"Keep the paused Chrome session");
+    Check(Pick(0,0,-1,1,1,0)==1,"A newly playing source takes priority");
+    Check(Pick(0,0,0,1,1,0)==0 && Pick(0,1,3,-1,0,2)==0,"Explicit source and disappearing pin");
+    Check(PlaybackPolicy.Select(0,-1,-1,-1,-1,_=>false,_=>false)==-1,"No media");
+    Check(PlaybackPolicy.Rewind(true,false,.12,120) && !PlaybackPolicy.Rewind(false,false,.1,120) &&
+        !PlaybackPolicy.Rewind(true,true,.02,120) && !PlaybackPolicy.Rewind(true,false,2,120) &&
+        !PlaybackPolicy.Rewind(true,false,0,0),"Rewind only near the end of playing seekable media");
+    Check(Find(strip,"FallbackLogo").Attribute("Width")?.Value=="16" && Find(strip,"FallbackLogo").Attribute("Height")?.Value=="16",
+        "Icon stays at mixer size");
+    foreach(var (xml,id) in new[]{(main,"MainMicPercentText"),(tray,"TrayMicPercentText")})
+        Check(xml.Descendants().Any(el=>el.Attribute("Text")?.Value=="{Binding ElementName="+id+", Path=Text}"),"Inline mic value bound to actual volume");
+    string folder=Path.Combine(Path.GetTempPath(),"AudioSwitch-check-"+Guid.NewGuid().ToString("N"));
+    try
+    {
+        var log=new ErrorJournal(folder);
+        log.Configure(false,false);log.Write("Disabled",null);log.Close();
+        Check(!Directory.Exists(folder),"Disabled diagnostics must not touch the disk");
+        log.Configure(true,false);
+        log.Source("Chrome.secret");log.Step("Optional detail");log.Write("Test",new Exception("Private path https://example.invalid"));
+        var report=log.Read().Single();
+        Check(report.Contains("chrome") && !report.Contains("secret") && !report.Contains("Private") &&
+            !report.Contains("Optional detail") && !report.Contains("https"),"No sensitive values in reports");
+        log.Configure(true,true);
+        log.Step("Play");log.Write("Test two",null);
+        Check(log.Read().First().Contains("Play"),"Opt-in details");
+        log.Write("Fatal test",null,fatal:true);log.Close();
+        log=new ErrorJournal(folder);log.Configure(true,false);
+        Check(log.PreviousExit && log.Read()[0].Contains("Previous process"),"Flag unclean exit");
+        for(int n=0;n<280;n++)log.Write("Rotation "+n+new string('x',22000),null);
+        var disk=Directory.GetFiles(folder,"*.log");
+        Check(disk.Length==2 && disk.Sum(file=>new FileInfo(file).Length)<=5242880,"Bounded log rotation");
+        log.Clear();log.Close();
+        Check(Directory.GetFiles(folder).Length==0,"Clear journal and remove clean shutdown marker");
+    }
+    finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}
+}
 Console.WriteLine($"{total} checks passed");
 
 sealed class Probe(Action<VolumeTarget,int> write,Action release) : VolumeQueue.IWriter

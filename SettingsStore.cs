@@ -40,7 +40,7 @@ public static class SettingsStore
             data.LastTab = data.LastTab is "Mixer" or "Output" or "Input" ? data.LastTab : "Mixer";
             data.UiScale = double.IsFinite(data.UiScale)
                 ? Math.Clamp(Math.Round(data.UiScale, 2), 0.8, 1.8)
-                : 1.0;
+                : 1.2;
             data.Theme = ThemeManager.NormalizeMode(data.Theme);
             data.IconStyle = IconPixels.Parse(data.IconStyle).ToString();
             data.NormalizeView();

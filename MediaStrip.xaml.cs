@@ -79,7 +79,9 @@ public partial class MediaStrip : UserControl
         bool art=_hasMedia && _art;
         bool seek=SeekSpace.Visibility==Visibility.Visible;
         bool above=Grid.GetRow(Commands)==1;
-        double height=ViewPolicy.Height(_compact,_hasMedia,_atEdge,art,above,seek,s);
+        double size=s.Cover(SurfaceKind);
+        bool wide=s.WideSeek(SurfaceKind);
+        double height=ViewPolicy.Height(_compact,_hasMedia,_atEdge,art,above,seek,s,SurfaceKind);
         // Reserve space without creating a fake session or detaching the media observer.
         Surface.Visibility=show ? Visibility.Visible : Visibility.Hidden;
         Commands.IsEnabled=!idle;
@@ -88,17 +90,19 @@ public partial class MediaStrip : UserControl
             Height=height;
             if (_card!=null) ContentHeight.InvalidatePath(this,_card);
         }
-        double size=_compact?s.CoverSize:40;
         Artwork.Width=Artwork.Height=size;
-        Artwork.Margin=new Thickness(0,0,0,!_compact && seek ? SeekSpace.Height : 0);
-        double inset=art ? size+(_compact ? 8 : 7) : 0;
-        MediaRows.Margin=new Thickness(_compact?inset:0,0,0,0);
+        Artwork.Margin=new Thickness(0,0,0,wide && seek?SeekSpace.Height:0);
+        double inset=art?size+8:0;
+        double pad=wide && art?Math.Max(0,(size-Surface.Height)/2):0;
+        MediaRows.Margin=new Thickness(wide?0:inset,0,0,0);
+        Commands.MaxWidth=_compact && !above && !idle ? (art?Math.Max(83,156-size):139) :
+            _compact && art?Math.Max(110,183-size):165;
         if (_action==null) return;
         var margin=_actionMargin;
         bool hasAction=_actionAvailable && (!s.MediaCommands || show);
         _action.Visibility=hasAction?Visibility.Visible:Visibility.Collapsed;
         double reserved=hasAction?_action.Width+margin.Left+margin.Right:0;
-        Surface.Margin=new Thickness(_compact?0:inset,0,reserved,0);
+        Surface.Margin=new Thickness(wide?inset:0,pad,reserved,pad);
         if (Visibility==Visibility.Visible)
             margin.Top=Math.Max(0,(height-(seek?SeekSpace.Height:0)-_action.Height)/2);
         if (_action.Margin!=margin) _action.Margin=margin;
@@ -121,7 +125,12 @@ public partial class MediaStrip : UserControl
         _source = source;
         _art = settings.MediaArtwork;
         _options=settings;
-        UpdateArtwork(_art ? (Artwork.Background as ImageBrush)?.ImageSource : null);
+        SeekBar.SetResourceReference(ForegroundProperty,settings.SeekColor switch
+        {
+            TimelineColor.Scarlet=>"ScarletSeekBrush",TimelineColor.Accent=>"AccentBrush",_=>"SeekBrush"
+        });
+        source.SyncRepeat(this);
+        UpdateArtwork(_art ? (Artwork.Background as ImageBrush)?.ImageSource : null,FallbackLogo.Source);
         if (!settings.MediaSeek || !settings.MediaCommands) ResetSource();
         Visibility = settings.MediaCommands ? Visibility.Visible : Visibility.Collapsed;
         Connect();
@@ -153,7 +162,7 @@ public partial class MediaStrip : UserControl
     internal void Compact(bool enabled)
     {
         _compact=enabled;
-        foreach (Button key in Commands.Children)
+        foreach (Button key in TransportKeys.Children)
         {
             key.Width=(key==Toggle ? 36 : 32) - (enabled ? 6 : 0);
             key.Height=enabled ? 26 : 30;
@@ -185,9 +194,11 @@ public partial class MediaStrip : UserControl
         AlignTransport();
     }
 
-    private void UpdateArtwork(ImageSource? image)
+    private void UpdateArtwork(ImageSource? image,ImageSource? logo=null)
     {
         bool show=_hasMedia && _art;
+        FallbackLogo.Source=show && image==null?logo:null;
+        FallbackLogo.Visibility=FallbackLogo.Source==null?Visibility.Collapsed:Visibility.Visible;
         if (!show || image==null)
         {
             if (Artwork.Background==null || Artwork.Background is ImageBrush)
@@ -198,7 +209,7 @@ public partial class MediaStrip : UserControl
         Artwork.Visibility=show ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    internal void Display(string title,string artist,bool? playing,ImageSource? image,bool hasMedia)
+    internal void Display(string title,string artist,bool? playing,ImageSource? image,bool hasMedia,ImageSource? logo=null)
     {
         _hasMedia=hasMedia;
         if (!hasMedia) title=artist="";
@@ -206,7 +217,7 @@ public partial class MediaStrip : UserControl
         TitleText.Text=title;
         ArtistText.Text=artist;
         ShowCaption();
-        UpdateArtwork(image);
+        UpdateArtwork(image,logo);
         if (changed) Marquee(restart:true);
         RefreshOverlay();
         PlayGlyph.Data = playing == true ? Pause : playing == false ? Play : Both;
@@ -232,7 +243,7 @@ internal sealed partial class MediaSession : IDisposable
     private bool _art, _disposed;
     private Status? _status;
     private string _title = "", _artist = "";
-    private BitmapSource? _cover;
+    private BitmapSource? _cover,_fallbackLogo;
 
     internal void Attach(MediaStrip view, bool art)
     {
@@ -251,7 +262,7 @@ internal sealed partial class MediaSession : IDisposable
     {
         if (_art == value) return;
         _art = value;
-        _cover = null;
+        _cover = _fallbackLogo = null;
         Publish();
         RefreshMetadata();
     }
@@ -265,31 +276,38 @@ internal sealed partial class MediaSession : IDisposable
             Status.Paused or Status.Stopped => false,
             _ => null
         };
-        foreach (var v in _views) v.Display(_title,_artist,playing,_cover,hasMedia);
+        foreach (var v in _views.ToArray())
+        {
+            v.Display(_title,_artist,playing,_cover,hasMedia,_fallbackLogo);
+            SyncRepeat(v);
+        }
     }
 
     private async void Start(int generation)
     {
+        _lastProbe=Environment.TickCount64;
         try
         {
             var manager = await Manager.RequestAsync();
             if (generation != _generation || manager == null) return;
             _manager = manager;
             manager.CurrentSessionChanged += SessionChanged;
-            SelectCurrent();
+            manager.SessionsChanged+=ListChanged;
+            Reconcile();
         }
-        catch (Exception) { /* Windows may deny access. System media keys remain usable. */ }
+        catch(Exception ex){Diagnostics.Log.Write("Connect media manager",ex);}
     }
 
     private void Post(Action action)
     {
-        if (!_dispatcher.HasShutdownStarted) _dispatcher.BeginInvoke(DispatcherPriority.Background, action);
+        if(_disposed || _dispatcher.HasShutdownStarted)return;
+        _dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
+            if(_disposed)return;
+            try{action();}catch(Exception ex){Diagnostics.Log.Write("Media notification",ex);}
+        }));
     }
-
     private void SessionChanged(Manager sender, CurrentSessionChangedEventArgs args) =>
-        Post(() => { if (sender == _manager) SelectCurrent(); });
-    private void PlaybackChanged(Session sender, PlaybackInfoChangedEventArgs args) =>
-        Post(() => { if (sender == _session) RefreshPlayback(); });
+        Post(() => { if (sender == _manager) Reconcile(); });
     private void PropertiesChanged(Session sender, MediaPropertiesChangedEventArgs args) =>
         Post(() => {
             if (sender != _session) return;
@@ -304,31 +322,14 @@ internal sealed partial class MediaSession : IDisposable
         Revision++;
         if (_session != null)
         {
-            try { _session.PlaybackInfoChanged -= PlaybackChanged; } catch (Exception) { }
+            StopLoop();
             try { _session.MediaPropertiesChanged -= PropertiesChanged; } catch (Exception) { }
         }
         _session = null;
         foreach(var view in _views) view.ResetSource();
         _title = _artist = "";
-        _cover = null;
+        _cover = _fallbackLogo = null;
         _status = null;
-    }
-
-    private void SelectCurrent()
-    {
-        Unbind();
-        try
-        {
-            _session = _manager?.GetCurrentSession();
-            if (_session != null)
-            {
-                _session.PlaybackInfoChanged += PlaybackChanged;
-                _session.MediaPropertiesChanged += PropertiesChanged;
-            }
-        }
-        catch (Exception) { Unbind(); }
-        RefreshPlayback();
-        RefreshMetadata();
     }
 
     // Paused media still has a track. A stopped session may retain old metadata.
@@ -344,42 +345,6 @@ internal sealed partial class MediaSession : IDisposable
         try { _status=_session?.GetPlaybackInfo()?.PlaybackStatus; }
         catch (Exception) { _status=null; }
         Publish();
-    }
-
-    private async void RefreshMetadata()
-    {
-        var revision = ++_read;
-        var session = _session;
-        if (session == null) return;
-        bool loaded = false;
-        try
-        {
-            var m = await session.TryGetMediaPropertiesAsync();
-            if (revision != _read) return;
-            _title = Clean(m?.Title);
-            _artist = Clean(m?.Artist);
-            if (_artist.Length==0) _artist=Clean(m?.AlbumArtist);
-            loaded = true;
-            _cover = null;
-            Publish();
-            if (!_art || m?.Thumbnail == null) return;
-            using var stream = await m.Thumbnail.OpenReadAsync();
-            if (revision != _read || stream.Size is 0 or > 4194304) return;
-            uint length = (uint)stream.Size;
-            using var reader = new DataReader(stream.GetInputStreamAt(0));
-            if (await reader.LoadAsync(length) != length || revision != _read) return;
-            var bytes = new byte[length];
-            reader.ReadBytes(bytes);
-            var image = await Task.Run(() => Decode(bytes));
-            if (revision == _read && _art) { _cover = image; Publish(); }
-        }
-        catch (Exception)
-        {
-            if (revision != _read) return;
-            if (!loaded) _title = _artist = "";
-            _cover = null;
-            Publish();
-        }
     }
 
     private static string Clean(string? value)
@@ -408,33 +373,34 @@ internal sealed partial class MediaSession : IDisposable
 
     internal async void Send(byte key)
     {
-        if (_disposed || key is not (176 or 177 or 179)) return;
-        var session = _session;
+        if (_disposed || _sending || key is not (176 or 177 or 179))return;
+        var s=_session;
+        if(s==null){Reconcile();return;}
+        _sending=true;
+        Diagnostics.Log.Step(key==176?"Next":key==177?"Previous":"Play or pause");
         try
         {
-            if (session != null)
+            bool ok=key switch
             {
-                bool ok = key switch
-                {
-                    176 => await session.TrySkipNextAsync(),
-                    177 => await session.TrySkipPreviousAsync(),
-                    _ => await session.TryTogglePlayPauseAsync()
-                };
-                if (ok) { if (session == _session) RefreshPlayback(); return; }
-            }
+                176=>await s.TrySkipNextAsync(),
+                177=>await s.TrySkipPreviousAsync(),
+                _=>await s.TryTogglePlayPauseAsync()
+            };
+            if(_disposed || s!=_session)return;
+            if(!ok)Diagnostics.Log.Write("Player declined transport command",null);
+            RefreshPlayback();
+            if(ok && key!=179)RefreshMetadata(probe:true);
         }
-        catch (Exception) { }
-        if (_disposed || session != _session) return;
-        keybd_event(key, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 2, UIntPtr.Zero);
+        catch(Exception ex){Diagnostics.Log.Write("Transport command",ex);}
+        finally{_sending=false;}
     }
-
-    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 
     private void Stop()
     {
         ++_generation;
+        ReleaseSources();
         Unbind();
+        _icon=null;
         if (_manager != null)
             try { _manager.CurrentSessionChanged -= SessionChanged; } catch (Exception) { }
         _manager = null;

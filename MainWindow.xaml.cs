@@ -111,6 +111,7 @@ public partial class MainWindow : Window
         SettingsPopupScaleTransform.ScaleX = _popupScale;
         SettingsPopupScaleTransform.ScaleY = _popupScale;
         ApplyLock();
+        WatchPreferences();
         _isUpdatingUi = false;
 
         _mixerTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(850) };
@@ -270,6 +271,7 @@ public partial class MainWindow : Window
         if (Mouse.Captured is VolumeSlider slider) slider.ReleaseMouseCapture();
 
         CloseQuickMenu();
+        _logWindow?.Close();
         Media.Dispose();
         _glass?.Dispose();
         _mixerTimer.Stop();
@@ -383,7 +385,7 @@ public partial class MainWindow : Window
     private void ProcessDebouncedSystemAudioChange()
     {
         if (_isExplicitExit) return;
-        if (VolumeBusy) { ScheduleSystemAudioRefresh(); return; }
+        if (VolumeBusy || _changingEffects) { ScheduleSystemAudioRefresh(); return; }
         if (_invalidateDevices)
         {
             _invalidateDevices = false;
@@ -493,11 +495,15 @@ public partial class MainWindow : Window
         bounds.MaxSize = new POINT { X = info.rcWork.Right - info.rcWork.Left, Y = info.rcWork.Bottom - info.rcWork.Top };
         if(FixedBounds && WindowState==WindowState.Normal && GetWindowRect(hwnd,out var pinned))
             bounds.MinTrackSize=bounds.MaxTrackSize=new POINT{X=pinned.Right-pinned.Left,Y=pinned.Bottom-pinned.Top};
-        else if (_settings.CapSize && _naturalHeight>0 && WindowState==WindowState.Normal)
+        else if (!Locked && _naturalHeight>0 && WindowState==WindowState.Normal)
         {
             var dpi=VisualTreeHelper.GetDpi(this);
-            bounds.MaxTrackSize=new POINT{X=(int)Math.Ceiling(PreferredWidth*dpi.DpiScaleX),
-                Y=(int)Math.Ceiling(Math.Max(MinHeight,_naturalHeight)*dpi.DpiScaleY)};
+            int w=Math.Min(bounds.MaxSize.X,(int)Math.Ceiling(PreferredWidth*dpi.DpiScaleX));
+            int h=Math.Min(bounds.MaxSize.Y,(int)Math.Ceiling(Math.Max(MinHeight,_naturalHeight)*dpi.DpiScaleY));
+            if(WidthRule is AxisRule.Maximum or AxisRule.Exact)bounds.MaxTrackSize.X=w;
+            if(WidthRule is AxisRule.Minimum or AxisRule.Exact)bounds.MinTrackSize.X=w;
+            if(HeightRule is AxisRule.Maximum or AxisRule.Exact)bounds.MaxTrackSize.Y=h;
+            if(HeightRule is AxisRule.Minimum or AxisRule.Exact)bounds.MinTrackSize.Y=h;
         }
         Marshal.StructureToPtr(bounds, lParam, false);
         // Preserve WPF's own minimum tracking constraints.
@@ -735,7 +741,7 @@ public partial class MainWindow : Window
 
     private void ApplyUiScale(double scale, bool clampToMonitor)
     {
-        if(FixedBounds) { QueueAdapt(); return; }
+        if(FixedBounds) { SetContentWidth(); QueueAdapt(); return; }
         _tabBottom = null;
         scale = Math.Clamp(Math.Round(scale, 2), MinUiScale, MaxUiScale);
         _uiScale = scale;
@@ -760,9 +766,10 @@ public partial class MainWindow : Window
         _applyingScale = true;
         try
         {
-            MinWidth = targetWidth;
+            SetContentWidth();
+            MinWidth = Math.Min(targetWidth,SafeWidth);
             MinHeight = targetMinHeight;
-            if (WindowState == WindowState.Normal && (Following || (!_externalPlacement && !_manualHeightOverride)))
+            if (WindowState == WindowState.Normal && (WidthRule==AxisRule.Exact || (!_externalPlacement && !_manualHeightOverride && !IsWide)))
                 Width = targetWidth;
         }
         finally { _applyingScale = false; }
@@ -946,7 +953,7 @@ public partial class MainWindow : Window
         if (_isExplicitExit) return;
         RefreshJumpList();
         BuildOptionPages();
-        _tabs?.Set(_settings.MainTabs);
+        _tabs?.Set(_settings.MainTabs,_settings.HideMiniLabel);
         for (int i = 0; i < _appSessions.Count; i++)
             _appSessions[i].NotifyThemeOrLanguageChanged();
         for (int i = 0; i < _hiddenAppSessions.Count; i++)
@@ -1057,8 +1064,8 @@ public partial class MainWindow : Window
         _fitQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
         {
-            _fitQueued = false;
-            FitContent();
+            try { FitContent(); }
+            finally { _fitQueued=false; }
         });
     }
 
@@ -1066,7 +1073,7 @@ public partial class MainWindow : Window
     {
         bool mixer = MixerView.Visibility == Visibility.Visible;
         return ContentHeight.Measure(MainCardBorder, AudioBody, mixer ? AppStack : DeviceStack,
-            mixer && !_miniActive ? AppsHeading : null, MasterCard, MainMicSection, Math.Min(Width, PreferredWidth), _uiScale, MinHeight, limit,
+            mixer && !_miniActive ? AppsHeading : null, MasterCard, MainMicSection, Frame.Stretch ? Width : Math.Min(Width, PreferredWidth), _uiScale, MinHeight, limit,
             barHeight: RootContentGrid.RowDefinitions[Grid.GetRow(TopBarBorder)].Height.Value,
             deviceHeight: _miniActive ? 0 : mixer ? null : ContentHeight.Devices(ActiveDevicesList, OtherDisabledList,
                 DisabledExpander, NoActiveDevicesText));
@@ -1077,7 +1084,7 @@ public partial class MainWindow : Window
         if (_nativeMove || IgnoreAutoFit || !IsLoaded || !IsVisible || WindowState != WindowState.Normal) return;
         var work = GetCurrentMonitorWorkAreaDip();
         double target = MeasureTabHeight(work.Height - 8);
-        if (_miniActive && !Following && !_settings.LimitGrowth && LayoutOrder.ValidMiniHeight(_settings.MiniHeight) is double miniHeight)
+        if (_miniActive && !Following && HeightRule!=AxisRule.Maximum && LayoutOrder.ValidMiniHeight(_settings.MiniHeight) is double miniHeight)
             target = Math.Max(target, miniHeight * _uiScale);
         // Keep height and position on the same pixel grid at 125% and 150% DPI.
         if (_settings.ReverseOrder && _tabBottom.HasValue)
@@ -1110,7 +1117,7 @@ public partial class MainWindow : Window
                 var pixels = LayoutOrder.VerticalPixels(top, height, dpi.DpiScaleY);
                 if (rect.Top == pixels.Top && rect.Bottom == pixels.Bottom) return;
                 if (SetWindowPos(hwnd, IntPtr.Zero, rect.Left, pixels.Top,
-                    rect.Right - rect.Left, pixels.Bottom - pixels.Top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS)) return;
+                    rect.Right - rect.Left, pixels.Bottom - pixels.Top, SWP_NOZORDER | SWP_NOACTIVATE)) return;
             }
             Top = top;
             Height = height;
@@ -1121,6 +1128,7 @@ public partial class MainWindow : Window
     private void RefreshMixer()
     {
         if (_audioManager == null || VolumeBusy) return;
+        Media.Probe();
         MediaButtons.RefreshOverlay();
 
         _isUpdatingUi = true;
@@ -1402,6 +1410,7 @@ public partial class MainWindow : Window
 
     internal void ApplyNewSettings()
     {
+        if(_runtimeInitialized)Diagnostics.Log.Configure(_settings.LogErrors,_settings.DetailedDiagnostics);
         PinButton.Background = _settings.AlwaysOnTop ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
         MediaVolume.ApplyLabels(_settings.MiniPlayer ? SurfaceMode.Mini : SurfaceMode.Main,_settings,MasterHeader,MasterDeviceName,
             MasterPercentText,MasterInlinePercent);
@@ -1418,7 +1427,7 @@ public partial class MainWindow : Window
         SetMiniMode(_settings.MiniPlayer);
         if (!changingMode && IsLoaded && (_miniActive || IsVisible)) ApplyUiScale(_uiScale,false);
         ConfigureMeters();
-        _tabs?.Set(_settings.MainTabs);
+        _tabs?.Set(_settings.MainTabs,_settings.HideMiniLabel);
         Percentage.Apply(this,_settings.Percent(Mode));
         ApplyGlass();
         QueueAdapt();
@@ -1445,13 +1454,9 @@ public partial class MainWindow : Window
         MasterCard.Visibility = Visibility.Visible;
     }
 
-    private Rect _priorBounds = Rect.Empty;
-    private bool _priorExternal, _priorManual, _priorMaximized;
-
     private void MiniToggle_Click(object sender, RoutedEventArgs e)
     {
         SettingsPopup.IsOpen = false;
-        if(Locked) { LockNotice(); return; }
         _settings.MiniPlayer = !_miniActive;
         ApplyNewSettings();
         SettingsStore.Save(_settings);
@@ -1463,20 +1468,15 @@ public partial class MainWindow : Window
             enabled ? nameof(Loc.MiniClose) : nameof(Loc.MiniOpen)) { Source = Loc.Instance });
         if (_miniActive == enabled) return;
         if (IsLoaded) SaveWindowPosition();
-        if (!enabled && WindowState==WindowState.Maximized) WindowState=WindowState.Normal;
-        if (enabled)
-        {
-            _priorMaximized = WindowState == WindowState.Maximized || (!IsLoaded && _settings.NormalMaximized);
-            _priorBounds = WindowState == WindowState.Normal
-                ? new Rect(double.IsFinite(Left) ? Left : 0, double.IsFinite(Top) ? Top : 0, Width, Height)
-                : RestoreBounds;
-            _priorExternal = _externalPlacement;
-            _priorManual = _manualHeightOverride;
-            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
-        }
-        _manualHeightOverride = !enabled && _priorManual;
-        _externalPlacement = enabled ? _settings.MiniDisplay?.HasTile==true : _priorExternal;
-        _tabBottom = null;
+        ++_placementVersion;
+        _restoreQueued=false;
+        _geometryActive=false;
+        if (WindowState==WindowState.Maximized)WindowState=WindowState.Normal;
+        _manualHeightOverride=_externalPlacement=false;
+        _tabBottom=null;
+        _lastWideDisplay=null;
+        // Native tracking must not apply the preceding mode's measured height.
+        _naturalHeight=0;
         _miniActive = enabled;
         MediaButtons.Compact(enabled);
         NavHost.Visibility = NavigationPills.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
@@ -1484,7 +1484,7 @@ public partial class MainWindow : Window
         MaximizeButton.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         MiniGlyph.Data = Geometry.Parse(enabled ? "M1,1H15V12H1Z M4,8V4H9 M4,4L10,10" : "M1,1H15V12H1Z M8,6H13V10H8Z");
 
-        RootContentGrid.MaxWidth = enabled ? MiniInnerWidth : BaseInnerWidth;
+        SetContentWidth();
         AudioBody.Margin = enabled ? new Thickness(4, 1, 4, 3) : new Thickness(11, 10, 11, 11);
         MasterCard.BorderThickness=enabled?new Thickness(0):new Thickness(1);
         MasterCard.CornerRadius=new CornerRadius(enabled?13:10);
@@ -1503,23 +1503,9 @@ public partial class MainWindow : Window
             _beforeMiniTab = null;
         }
         ApplyUiScale(_settings.ScaleFor(Mode,ModeDisplay().Key), clampToMonitor: IsLoaded);
-        if(enabled && IsLoaded) RestoreSize();
-        if (!Following && !enabled && !_priorBounds.IsEmpty && (_priorExternal || _priorManual || _priorMaximized))
-        {
-            _applyingScale = true;
-            try
-            {
-                Width = Math.Max(MinWidth, _priorBounds.Width);
-                Height = Math.Max(MinHeight, _priorBounds.Height);
-                if (_priorExternal || _priorMaximized)
-                {
-                    Left = _priorBounds.Left;
-                    Top = _priorBounds.Top;
-                }
-            }
-            finally { _applyingScale = false; }
-        }
-        if (!Following && IsLoaded && IsVisible && (enabled ? _settings.MiniMaximized : _priorMaximized))
+        if(IsLoaded)RestoreSize();
+        ApplyLock(restoring:true);
+        if (!Locked && !Following && IsLoaded && IsVisible && (enabled ? _settings.MiniMaximized : _settings.NormalMaximized))
         {
             KeepOnMonitor(true);
             WindowState = WindowState.Maximized;
@@ -1547,9 +1533,13 @@ public partial class MainWindow : Window
     private async void MasterLoudness_Click(object sender, RoutedEventArgs e)
     {
         if (_audioManager == null || _masterDeviceId is not string id) return;
-        var current = _audioManager.GetMasterVolume(includeLoudness: true);
-        if (current.DeviceId != id) return;
-        await HandleToggleLoudnessAsync(id, current.IsLoudnessEqEnabled);
+        if(_changingEffects)return;
+        try
+        {
+            var current=_audioManager.GetMasterVolume(includeLoudness:true);
+            if(current.DeviceId==id)await HandleToggleLoudnessAsync(id,current.IsLoudnessEqEnabled);
+        }
+        catch(Exception ex){Diagnostics.Log.Write("Read master loudness",ex);}
     }
 
     private void MinimizeToTray_Changed(object sender, RoutedEventArgs e)
@@ -1610,24 +1600,35 @@ public partial class MainWindow : Window
         if (IsVisible && WindowState != WindowState.Minimized) RefreshCurrentView();
     }
 
-    public async Task HandleToggleLoudnessAsync(string deviceId, bool currentlyEnabled)
+    private bool _changingEffects;
+    internal bool ChangingEffects=>_changingEffects;
+    public async Task HandleToggleLoudnessAsync(string deviceId,bool currentlyEnabled)
     {
-        if (_audioManager == null || !AudioManager.IsValidEndpointId(deviceId))
-            return;
-
-        bool nextState = !currentlyEnabled;
-        int hr;
-        try { hr = await _audioManager.SetLoudnessEqualizationAsync(deviceId, nextState); }
-        catch (COMException ex) { hr = ex.ErrorCode; }
-        if (_isExplicitExit || _audioManager == null) return;
-        if (hr == AudioManager.E_ACCESSDENIED)
+        var manager=_audioManager;
+        if(_changingEffects || manager==null || _isExplicitExit || !AudioManager.IsValidEndpointId(deviceId))return;
+        _changingEffects=true;
+        Diagnostics.Log.Step("Loudness request");
+        try
         {
-            RestartElevatedForAction("loudness", deviceId, nextState ? "1" : "0");
-            return;
+            int hr;
+            try {hr=await manager.SetLoudnessEqualizationAsync(deviceId,!currentlyEnabled);}
+            catch(COMException ex){hr=ex.ErrorCode;}
+            if(_isExplicitExit || manager!=_audioManager)return;
+            if(hr==AudioManager.E_ACCESSDENIED)
+            {
+                await RestartElevatedForAction("loudness",deviceId,currentlyEnabled?"0":"1");
+                return;
+            }
+            if(hr!=0)Diagnostics.Log.Write("Loudness rejected",null,hr);
+            Diagnostics.Log.Step("Loudness complete");
         }
-
-        if (IsVisible && WindowState != WindowState.Minimized)
-            RefreshCurrentView();
+        catch(Exception ex){Diagnostics.Log.Write("Loudness change",ex);}
+        finally
+        {
+            _changingEffects=false;
+            _invalidateDevices=true;
+            ScheduleSystemAudioRefresh();
+        }
     }
 
     public void HandleSetDeviceEnabled(AudioDeviceInfo device, bool enabled)
@@ -1636,7 +1637,7 @@ public partial class MainWindow : Window
         int hr = _audioManager.SetDeviceEnabled(device.Id, enabled);
         if (hr == AudioManager.E_ACCESSDENIED)
         {
-            RestartElevatedForAction("visibility", device.Id, enabled ? "1" : "0");
+            _=RestartElevatedForAction("visibility", device.Id, enabled ? "1" : "0");
             return;
         }
         UpdateTrayVisuals();
@@ -1975,7 +1976,7 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private async void RestartElevatedForAction(string op, string deviceId, string val)
+    private async Task RestartElevatedForAction(string op, string deviceId, string val)
     {
         if (op is not ("visibility" or "loudness")) return;
         if (val is not ("0" or "1")) return;
@@ -2014,10 +2015,11 @@ public partial class MainWindow : Window
                 MessageBox.Show(Loc.Instance.IsEnglish ? "Audio operation failed." : "Не удалось изменить параметры звука.", "AudioSwitch");
             ScheduleSystemAudioRefresh();
         }
-        catch (Win32Exception)
+        catch (Win32Exception ex) when (ex.NativeErrorCode==1223)
         {
-            // Пользователь отменил UAC
+            // A cancelled elevation prompt is a user decision.
         }
+        catch (Exception ex) { Diagnostics.Log.Write("Launch device helper",ex); }
     }
 
     #endregion
@@ -2156,7 +2158,7 @@ public partial class MainWindow : Window
         // A wider shell-managed window or a full-height tile must not be resized
         // back to the natural content height when changing tabs.
         var work = GetCurrentMonitorWorkAreaDip();
-        if (e.WidthChanged || e.HeightChanged)
+        if (!IsWide && (e.WidthChanged || e.HeightChanged))
             _externalPlacement = LayoutOrder.IsExternalSize(e.NewSize.Width, e.NewSize.Height, PreferredWidth, work.Height) ||
                 (_miniActive && ShellArranged(new WindowInteropHelper(this).Handle));
     }

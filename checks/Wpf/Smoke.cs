@@ -29,7 +29,7 @@ internal static class Smoke
                 MeterRun.Run();
                 return;
             }
-            var main = new MainWindow(new AppSettings { LastTab = "Input" });
+            var main = new MainWindow(new AppSettings { LastTab = "Input", UiScale=1 });
             var flyout = new TrayFlyoutWindow(main);
             foreach (var window in new Window[] { main, flyout })
             {
@@ -105,7 +105,9 @@ internal static class Smoke
         var tray=new TrayFlyoutWindow(window);
         foreach (bool compact in new[]{false,true})
         foreach (bool above in new[]{false,true})
+        foreach (bool wide in new[]{true,false})
         {
+            options.MainWideSeek=options.TrayWideSeek=options.MiniWideSeek=wide;
             options.MiniPlayer=compact;
             options.MiniTitleAbove=compact ? above : !above;
             options.StandardTitleAbove=compact ? !above : above;
@@ -136,7 +138,7 @@ internal static class Smoke
                 double distance=TitleMotion.Distance(true,line,viewport);
                 if (distance<=0 || line<=viewport || viewport>=width || track+1<line || !strip.TitleClip.ClipToBounds)
                     throw new InvalidOperationException("Long title or viewport measured incorrectly. "+sizes);
-                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || Math.Abs(strip.SeekSpace.ActualWidth+(compact?options.CoverSize+8:0)-host.ActualWidth)>1)
+                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || Math.Abs(strip.SeekSpace.ActualWidth+(wide?0:(compact?options.CoverSize:40)+8)-host.ActualWidth)>1)
                     throw new InvalidOperationException("Seek row does not span the card. "+sizes);
 
                 var animation=MediaStrip.CreateTitleAnimation(distance);
@@ -147,7 +149,7 @@ internal static class Smoke
                     throw new InvalidOperationException("Title animation pace or endpoint changed. "+sizes);
 
                 double start=strip.SeekSpace.TranslatePoint(new Point(0,0),host).X;
-                if (Math.Abs(start-(compact?options.CoverSize+8:0))>1 ||
+                if (Math.Abs(start-(wide?0:(compact?options.CoverSize:40)+8))>1 ||
                     (compact && strip.Artwork.ActualWidth!=options.CoverSize))
                     throw new InvalidOperationException("Cover and seek intersection. "+sizes);
                 strip.Display("Hi","",true,null,true);
@@ -219,7 +221,7 @@ internal static class Smoke
             main.MiniToggle.Visibility != Visibility.Visible || main.MediaButtons.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Mini controls did not compact.");
         var media = main.MediaButtons;
-        if (!media.Commands.Children.OfType<Button>().Select(b => b.Tag as string).SequenceEqual(new[] { "177", "179", "176" }))
+        if (!media.TransportKeys.Children.OfType<Button>().Where(b=>b.Tag!=null).Select(b => b.Tag as string).SequenceEqual(new[] { "177", "179", "176" }))
             throw new InvalidOperationException("Unexpected media command layout.");
         if (MediaSession.HasMedia(Status.Closed,"stale","artist",true) || MediaSession.HasMedia(Status.Stopped,"stale","artist",false) ||
             !MediaSession.HasMedia(Status.Paused,"","",false) || !MediaSession.HasMedia(Status.Playing,"","",false))
@@ -232,6 +234,18 @@ internal static class Smoke
         if (media.Artwork.Visibility!=Visibility.Visible || media.Surface.Height!=48 || Grid.GetRow(media.Commands)!=1 ||
             media.TitleLine.Orientation!=Orientation.Horizontal || media.ArtistSeparator.Visibility!=Visibility.Visible)
             throw new InvalidOperationException("Missing mini cover or caption above commands.");
+        var logo=new System.Windows.Media.DrawingImage();
+        media.Display("Track","Artist",true,null,true,logo);
+        if(media.FallbackLogo.Source!=logo || media.FallbackLogo.Visibility!=Visibility.Visible ||
+            media.FallbackLogo.Width!=16 || media.FallbackLogo.Height!=16 || media.Artwork.Width!=settings.CoverSize)
+            throw new InvalidOperationException("The player icon must stay small inside the artwork slot.");
+        media.Display("Track","Artist",true,logo,true,logo);
+        if(media.FallbackLogo.Visibility!=Visibility.Collapsed || media.Artwork.Background is not System.Windows.Media.ImageBrush)
+            throw new InvalidOperationException("Artwork must replace the application icon.");
+        media.Display("","",null,null,false,logo);
+        if(media.FallbackLogo.Source!=null || media.Artwork.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("The artwork slot is visible without media.");
+        media.Display("Track","Artist",true,null,true);
         if (!Equals(media.TitleClip.ToolTip,"Track · Artist"))
             throw new InvalidOperationException("Media tooltip lacks a title or artist.");
         foreach(var m in Enum.GetValues<EmptyPlayer>())
@@ -307,10 +321,12 @@ internal static class Smoke
             throw new InvalidOperationException("Disabling mini mode lost the previous tab.");
         for (int loop=0;loop<30;loop++)
         {
+            settings.DesktopFrame.Locked=loop%2==0;
+            settings.PlayerFrame.Locked=loop%3==0;
             settings.MiniPlayer=true;
             settings.MediaSeek=loop%2==0;
             main.ApplyNewSettings();
-            if(main.MiniMicButton.Visibility!=Visibility.Visible || main.MiniBack.Visibility!=Visibility.Visible ||
+            if(!main.MiniBack.IsEnabled || !main.MiniToggle.IsEnabled || main.MiniMicButton.Visibility!=Visibility.Visible || main.MiniBack.Visibility!=Visibility.Visible ||
                 main.MediaButtons.SeekSpace.Visibility!=Visibility.Collapsed || main.MasterHeader.Visibility!=Visibility.Collapsed)
                 throw new InvalidOperationException("Mini controls not restored.");
             settings.MiniPlayer=false;

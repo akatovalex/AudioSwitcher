@@ -25,7 +25,7 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="30"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
                             <Grid Grid.Column="0" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
@@ -43,7 +43,7 @@
 
                             <Button Grid.Column="4" Style="{StaticResource StarBtnStyle}" Width="20" Height="20" Click="AppFavorite_Click" ToolTip="{Binding FavoriteTooltip}" Margin="0,0,2,0" VerticalAlignment="Center"/>
 
-                            <TextBlock Grid.Column="5" Text="{Binding PercentText}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{Binding Path=(local:Percentage.Above), RelativeSource={RelativeSource Self}}"/>
+                            <TextBlock Grid.Column="5" MinWidth="30" TextAlignment="Right" Text="{Binding PercentText}" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{Binding Path=(local:Percentage.Above), RelativeSource={RelativeSource Self}}"/>
                         </Grid>
 
                         <Grid>
@@ -89,7 +89,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="30"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <Grid Grid.Column="0" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" Opacity="0.75">
@@ -105,7 +105,7 @@
 
                         <Button Grid.Column="3" Style="{StaticResource StarBtnStyle}" Width="20" Height="20" Click="AppFavorite_Click" ToolTip="{Binding FavoriteTooltip}" Margin="0,0,2,0" VerticalAlignment="Center"/>
 
-                        <TextBlock Grid.Column="4" Text="{Binding PercentText}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{Binding Path=(local:Percentage.Above), RelativeSource={RelativeSource Self}}"/>
+                        <TextBlock Grid.Column="4" MinWidth="30" TextAlignment="Right" Text="{Binding PercentText}" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{Binding Path=(local:Percentage.Above), RelativeSource={RelativeSource Self}}"/>
                     </Grid>
 
                     <Grid>
@@ -301,7 +301,7 @@
                                     </Border>
                                     <local:VolumeSlider IsMoveToPointEnabled="False" x:Name="TrayMicSlider" RailHeight="7" Style="{StaticResource MinimalSliderStyle}" ValueChanged="MicSlider_ValueChanged"/>
                                 </Grid>
-                            <TextBlock Width="38" Margin="3,0,0,0" TextAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="0%" Visibility="{Binding Path=(local:Percentage.Right), RelativeSource={RelativeSource Self}}" Grid.Column="2" Typography.NumeralAlignment="Tabular"/></Grid>
+                            <TextBlock Width="38" Margin="3,0,0,0" TextAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{Binding ElementName=TrayMicPercentText, Path=Text}" Visibility="{Binding Path=(local:Percentage.Right), RelativeSource={RelativeSource Self}}" Grid.Column="2" Typography.NumeralAlignment="Tabular"/></Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>

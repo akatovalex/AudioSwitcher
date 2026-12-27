@@ -17,7 +17,7 @@ internal sealed partial class MediaSession
 
     internal bool Current(string id)
     {
-        try { return id.Length!=0 && Owner==id && _manager?.GetCurrentSession()?.SourceAppUserModelId==id; }
+        try { return id.Length!=0 && Owner==id && _session!=null && _available.ContainsKey(_session); }
         catch (Exception) { return false; }
     }
 
@@ -46,7 +46,7 @@ internal sealed partial class MediaSession
         var owner=Owner;
         if (_session==null || revision!=Revision || !Current(owner) || Timeline() is not { } range) return;
         try { await _session.TryChangePlaybackPositionAsync(range.Target(fraction)); }
-        catch (Exception) { /* A track can disappear between query and command. */ }
+        catch(Exception ex){Diagnostics.Log.Write("Player seek",ex);}
     }
 }
 

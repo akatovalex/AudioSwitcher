@@ -28,6 +28,7 @@ internal sealed class GlassEffect : IDisposable
     private bool _layered,_acrylic,_rendering,_disposed;
     private double _from=1,_goal=1,_value=1,_rest;
     private long _start;
+    private double _controlFrom=1,_controlGoal=1,_controlRest=1,_controlValue=1;
     private int _hold;
     private SolidColorBrush? _tint;
     private readonly bool _requestBlur;
@@ -49,6 +50,7 @@ internal sealed class GlassEffect : IDisposable
             instance=new GlassEffect(w,panel,blur);
         }
         instance._hold=hold?1:0;
+        instance._controlRest=settings.Controls/100d;
         instance._rest=(instance._layered?Math.Max(55,settings.Opacity):settings.Opacity)/100d;
         if(ThemeManager.GetBrush("WindowBgBrush") is SolidColorBrush fill && instance._tint!=null)
         {
@@ -125,7 +127,10 @@ internal sealed class GlassEffect : IDisposable
     {
         if(_disposed)return;
         double target=_hold!=0 || _owner.IsMouseOver || _owner.IsMouseCaptureWithin?1:_rest;
-        if(_goal==target) return;
+        double controls=_hold!=0 || _owner.IsMouseOver || _owner.IsMouseCaptureWithin?1:_controlRest;
+        if(_goal==target && _controlGoal==controls)return;
+        _controlFrom=_controlValue;
+        _controlGoal=controls;
         _from=_value;
         _goal=target;
         _start=Stopwatch.GetTimestamp();
@@ -135,6 +140,8 @@ internal sealed class GlassEffect : IDisposable
     {
         double t=Math.Min(1,Stopwatch.GetElapsedTime(_start).TotalMilliseconds/175);
         _value=_from+(_goal-_from)*t*t*(3-2*t);
+        _controlValue=_controlFrom+(_controlGoal-_controlFrom)*t*t*(3-2*t);
+        if(_panel.Child is {} content)content.Opacity=_controlValue;
         if(_tint!=null) _tint.Opacity=_value;
         else if(_layered)
         {
@@ -159,6 +166,7 @@ internal sealed class GlassEffect : IDisposable
         _owner.MouseLeave-=MouseChanged;
         _owner.RemoveHandler(Mouse.GotMouseCaptureEvent,new MouseEventHandler(MouseChanged));
         _owner.RemoveHandler(Mouse.LostMouseCaptureEvent,new MouseEventHandler(MouseChanged));
+        _panel.Child?.ClearValue(UIElement.OpacityProperty);
         if(_tint!=null)_panel.SetResourceReference(Border.BackgroundProperty,"WindowBgBrush");
         if(_acrylic)
         {

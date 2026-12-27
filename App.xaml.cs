@@ -94,6 +94,10 @@ public partial class App : Application
         }
 
         var settings = SettingsStore.Load();
+        Diagnostics.Log.Configure(settings.LogErrors,settings.DetailedDiagnostics);
+        DispatcherUnhandledException+=(_,a)=>Diagnostics.Log.Write("UI dispatcher",a.Exception,fatal:true);
+        AppDomain.CurrentDomain.UnhandledException+=(_,a)=>Diagnostics.Log.Write("Process",a.ExceptionObject as Exception,fatal:a.IsTerminating);
+        TaskScheduler.UnobservedTaskException+=(_,a)=>Diagnostics.Log.Write("Background task",a.Exception);
         StartupManager.Initialize(settings);
         Loc.Instance.SetLanguage(settings.Language);
         ThemeManager.Initialize(settings.Theme);
@@ -148,6 +152,7 @@ public partial class App : Application
         }
 
         ThemeManager.Shutdown();
+        Diagnostics.Log.Close();
 
         if (_instanceMutex != null)
         {

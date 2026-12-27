@@ -63,6 +63,7 @@ public partial class TrayFlyoutWindow : Window
         _tabs=new TabLayout(NavHost,NavMixer,NavAudio,NavMicrophones,TrayMini);
         _controller.SetupMenus(this);
         Closed+=(_,_)=>_glass?.Dispose();
+        TrayMedia.TraySurface=true;
         TrayMedia.SetEdge(true);
         TrayMedia.AlignAction(TrayMasterLoudnessBtn,TrayMasterCard);
         TrayMedia.SizeChanged+=ListSizeChanged;
@@ -94,7 +95,7 @@ public partial class TrayFlyoutWindow : Window
     private void SetMedia()
     {
         var s=_controller.Settings;
-        _tabs?.Set(s.TrayTabs);
+        _tabs?.Set(s.TrayTabs,s.HideMiniLabel);
         Percentage.Apply(this,s.Percent(_mode==TrayFlyoutMode.Mini?SurfaceMode.Mini:SurfaceMode.Tray));
         UpdateGlass();
         TrayMedia.Configure(_controller.Media,s);
@@ -129,7 +130,13 @@ public partial class TrayFlyoutWindow : Window
     {
         _mode = mode;
         double scale=_controller.FlyoutScale(mode);
-        SetMedia();
+        // Keep the current media session attached while switching tabs.
+        if(!IsVisible)SetMedia();
+        else
+        {
+            Percentage.Apply(this,_controller.Settings.Percent(mode==TrayFlyoutMode.Mini?SurfaceMode.Mini:SurfaceMode.Tray));
+            UpdateGlass();
+        }
         if (_controller.Settings.LastTrayTab!=mode.ToString())
         {
             _controller.Settings.LastTrayTab=mode.ToString();
@@ -353,6 +360,7 @@ public partial class TrayFlyoutWindow : Window
     private void RefreshMixer(AudioManager audio)
     {
         if (_controller.VolumeBusy) return;
+        _controller.Media.Probe();
         TrayMedia.RefreshOverlay();
         _isUpdatingUi = true;
         try
@@ -597,7 +605,7 @@ public partial class TrayFlyoutWindow : Window
             if (GetWindowRect(hwnd, out var rect) && rect.Left == x && rect.Right == x+w &&
                 rect.Top == pixels.Top && rect.Bottom == pixels.Bottom) return;
             if (SetWindowPos(hwnd, IntPtr.Zero, x, pixels.Top, w, pixels.Bottom - pixels.Top,
-                0x0004 | 0x0010 | 0x0100)) return;
+                0x0004 | 0x0010)) return;
         }
         Width = targetW;
         Height = targetH;
@@ -666,8 +674,9 @@ public partial class TrayFlyoutWindow : Window
         _resizeQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.DataBind, () =>
         {
-            _resizeQueued = false;
-            if (IsVisible) PositionNearTray(_lastAnchorRect);
+            // Keep the guard through measurement. SizeChanged can fire synchronously.
+            try { if (IsVisible) PositionNearTray(_lastAnchorRect); }
+            finally { _resizeQueued=false; }
         });
     }
 
@@ -738,13 +747,13 @@ public partial class TrayFlyoutWindow : Window
         if (string.IsNullOrEmpty(_masterDeviceId))
             return;
 
+        if(_controller.ChangingEffects)return;
         bool nextState = !_masterLoudnessOn;
         _masterLoudnessOn = nextState;
         UpdateMasterLoudnessVisual(true, nextState);
 
         await _controller.HandleToggleLoudnessAsync(_masterDeviceId, !nextState);
-        if (IsVisible && _mode == TrayFlyoutMode.Mixer)
-            RefreshContent(reposition: false);
+        if(IsVisible) QueueResize();
     }
 
     private void OnAppVolumeChangedByUser(AppSessionVm vm, int percent)

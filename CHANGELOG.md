@@ -1,5 +1,12 @@
 # Change log
 
+## 1.3.3
+
+- Separate main and mini sizing, locks and per-display width. Add horizontal stretching, independent artwork sizes and timeline layouts.
+- Keep the selected media session through pause, refresh stale thumbnails and show a small app icon only if media lacks art.
+- Add source selection, repeat, opacity controls, confirmed reset choices and opt-in error reporting on the local PC.
+- Correct microphone percentage binding and device menu contrast. Coalesce layout requests on tab changes.
+
 ## 1.3.2
 
 ### Added

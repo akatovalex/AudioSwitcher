@@ -66,6 +66,7 @@ public partial class MainWindow
             if(In(nav))
             {
                 Select(TabsChoice(fromTray));
+                Toggle(MiniLabel,_settings.HideMiniLabel,v=>_settings.HideMiniLabel=v);
                 if(fromTray) Toggle(Loc.Instance.RememberTray,_settings.RememberTray,b=>_settings.RememberTray=b);
             }
             else if(visibilityTarget())
@@ -74,15 +75,14 @@ public partial class MainWindow
                 if(In(strip.Artwork))
                 {
                     Toggle(L("Show artwork","Показывать обложку"),_settings.MediaArtwork,v=>_settings.MediaArtwork=v);
-                    if(mini)
-                    {
-                        var sizes=Add(menu,CoverTitle,null,null,!Locked);
-                        foreach(int size in new[]{44,52,60,66,72})
-                            Add(sizes,size.ToString(),()=>ApplyChoice(()=>SetCover(size)),_settings.CoverSize==size);
-                    }
+                    bool unlocked=mode==SurfaceMode.Tray || !_settings.Frame(mini).Locked;
+                    var sizes=Add(menu,CoverTitle,null,null,unlocked);
+                    foreach(int size in mini?new[]{44,52,60,66,72}:new[]{32,40,48,60,72})
+                        Add(sizes,size.ToString(),()=>ApplyChoice(()=>SetCover(mode,size)),_settings.Cover(mode)==size);
                 }
                 else if(seek)
                 {
+                    Toggle(WideTitle,_settings.WideSeek(mode),v=>_settings.SetWideSeek(mode,v));
                     Toggle(Loc.Instance.MediaSeek,_settings.MediaSeek,v=>_settings.MediaSeek=v);
                     Toggle(L("Hide until hover","Скрывать до наведения"),_settings.HideSeekUntilHover,v=>_settings.HideSeekUntilHover=v);
                 }
@@ -108,10 +108,13 @@ public partial class MainWindow
             }
             else
             {
-                Toggle(LockLabel,Locked,b=>_settings.GeometryLocked=b);
+                Toggle(LockLabel,Locked,b=>Frame.Locked=b);
+                if(!fromTray)
+                    Add(menu,IsWide?L("Restore width","Вернуть прежнюю ширину"):L("Fill monitor width","На всю ширину монитора"),ToggleWide,null,!Locked);
+                Toggle(StretchTitle,Frame.Stretch,v=>Frame.Stretch=v);
                 Toggle(L("Always on top","Поверх остальных окон"),_settings.AlwaysOnTop,v=>_settings.AlwaysOnTop=v);
                 Add(menu,ResetTitle,ResetSize,null,!Locked&&IsVisible);
-                Select(SizeChoice(),true);
+                Select(SizeChoice(Frame),true);
                 Select(AlignChoice(),true);
                 if(mini) Select(HeightChoice(),true);
                 Toggle(GlassTitle,_settings.Glass(mode).Enabled,b=>_settings.Glass(mode).Enabled=b);
@@ -122,6 +125,7 @@ public partial class MainWindow
                 Recover(!_settings.MediaCommands,L("Media controls","Управление медиа"),()=>_settings.MediaCommands=true);
                 Recover(!_settings.MediaArtwork,L("Artwork","Обложка"),()=>_settings.MediaArtwork=true);
                 Recover(!_settings.MediaSeek,Loc.Instance.MediaSeek,()=>_settings.MediaSeek=true);
+                Recover(_settings.HideMiniLabel,Loc.Instance.MiniTab,()=>_settings.HideMiniLabel=false);
                 Recover(!_settings.MiniShowDeviceName,Loc.Instance.MiniShowDeviceName,()=>_settings.MiniShowDeviceName=true);
                 Recover(!_settings.MiniSignalMeter,Loc.Instance.MiniSignalMeter,()=>_settings.MiniSignalMeter=true);
                 Recover(!_settings.SignalMeters,Loc.Instance.SignalMeters,()=>_settings.SignalMeters=true);
@@ -136,6 +140,11 @@ public partial class MainWindow
                 var original=DeviceSettingsMenu.Create(owner,device!,scale);
                 var item=original.Items[0];
                 original.Items.RemoveAt(0);
+                if(item is MenuItem command)
+                {
+                    command.ClearValue(StyleProperty);
+                    command.SetResourceReference(ForegroundProperty,SystemColors.MenuTextBrushKey);
+                }
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());

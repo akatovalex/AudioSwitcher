@@ -23,13 +23,21 @@ public partial class MainWindow
     private Choice TabsChoice(bool tray)=>new(L("Tab labels","Отображение вкладок"),
         L("Both|Icons|Text|Auto","Оба|Значки|Текст|Авто").Split('|'),(int)(tray?_settings.TrayTabs:_settings.MainTabs),
         i=>{if(tray)_settings.TrayTabs=(TabView)i;else _settings.MainTabs=(TabView)i;});
-    private Choice SizeChoice()=>new(L("Window size","Размер окна"),L("Free|Fit content","Свободный|По содержимому").Split('|'),
-        (int)_settings.Sizing,i=>_settings.Sizing=(WindowSizing)i,!Locked);
+    private static string MiniLabel=>L("Hide the Mini tab label","Скрыть подпись «Мини»");
+    private static string WideTitle=>L("Seek across the full width","Перемотка на всю ширину");
+    private static string StretchTitle=>L("Stretch sliders, cards and titles","Растягивать полосы, карточки и текст");
+    private static string Mark(string title,bool changed)=>changed?"●  "+title:title;
+    private static Choice SizeChoice(FrameOptions frame)=>new(L("Window size","Размер окна"),
+        L("Free|Fit content|Custom","Свободный|По содержимому|Свой").Split('|'),
+        (int)frame.Sizing,i=>frame.Sizing=(WindowSizing)i,!frame.Locked);
+    private static Choice Axis(FrameOptions frame,bool horizontal)=>new(horizontal?L("Width","Ширина"):L("Height","Высота"),
+        L("Free|At most content|At least content|Fit content","Свободная|Не больше содержимого|Не меньше содержимого|По содержимому").Split('|'),
+        (int)(horizontal?frame.Width:frame.Height),i=>{if(horizontal)frame.Width=(AxisRule)i;else frame.Height=(AxisRule)i;},!frame.Locked);
     private Choice AlignChoice()=>new(L("Content alignment","Расположение содержимого"),
         L("Auto|Top|Center|Bottom","Авто|Сверху|Центр|Снизу").Split('|'),(int)_settings.Alignment,i=>_settings.Alignment=(ContentDock)i);
     private Choice HeightChoice()=>new(L("Without media","При отсутствии медиа"),
         L("Auto|Dynamic|Fixed|With controls","Авто|Динамическая|Постоянная|С кнопками").Split('|'),
-        (int)_settings.EmptyHeight,i=>_settings.EmptyHeight=(EmptyPlayer)i,!Locked);
+        (int)_settings.EmptyHeight,i=>_settings.EmptyHeight=(EmptyPlayer)i,!_settings.PlayerFrame.Locked);
     private string LockLabel=>L("Lock window position and size","Заблокировать положение и размеры окна");
     private string LockHint=>L("Unlock the window to change its dimensions, scale or cover size.",
         "Снимите блокировку окна, чтобы менять размеры, масштаб или обложку.");
@@ -50,6 +58,7 @@ public partial class MainWindow
         }
         Topmost=_settings.AlwaysOnTop;
         if(locked!=Locked) ApplyLock();
+        SetContentWidth();
         _isUpdatingUi=true;
         try { SyncSettingsControls(); }
         finally { _isUpdatingUi=false; }
@@ -81,7 +90,7 @@ public partial class MainWindow
 
     private void Segment(Panel panel,Choice c,bool wrap=false)
     {
-        panel.Children.Add(Caption(c.Title));
+        panel.Children.Add(Caption(Mark(c.Title,c.Value!=0)));
         var row=new UniformGrid{Columns=wrap?2:c.Items.Length};
         var border=new Border{Child=row,Padding=new Thickness(2),CornerRadius=new CornerRadius(8),Margin=new Thickness(1,1,1,4)};
         border.SetResourceReference(Border.BackgroundProperty,"PillTrackBgBrush");
@@ -98,16 +107,16 @@ public partial class MainWindow
         }
     }
 
-    private void Switch(Panel panel,string title,bool value,Action<bool> setter,bool enabled=true)
+    private void Switch(Panel panel,string title,bool value,Action<bool> setter,bool enabled=true,bool baseline=false)
     {
-        var check=new CheckBox{Content=Caption(title),Style=(Style)FindResource("MinimalCheckBoxStyle"),
+        var check=new CheckBox{Content=Caption(Mark(title,value!=baseline)),Style=(Style)FindResource("MinimalCheckBoxStyle"),
             IsChecked=value,IsEnabled=enabled,Opacity=enabled?1:.5};
         AutomationProperties.SetName(check,title);
         check.Click+=(_,_)=>ApplyChoice(()=>setter(check.IsChecked==true));
         panel.Children.Add(check);
     }
 
-    private void Range(Panel owner,string title,int min,int max,int value,Action<int> setter,bool enabled=true,bool percent=false)
+    private void Range(Panel owner,string title,int min,int max,int value,Action<int> setter,bool enabled=true,bool percent=false,int baseline=60)
     {
         var label=Caption(title);
         owner.Children.Add(label);
@@ -116,7 +125,7 @@ public partial class MainWindow
             ToolTip=enabled?title:LockHint,Margin=new Thickness(5,0,5,2)};
         slider.SetResourceReference(Control.ForegroundProperty,"AccentBrush");
         AutomationProperties.SetName(slider,title);
-        void Update(int v)=>label.Text=title+"   "+v+(percent?"%":"");
+        void Update(int v)=>label.Text=Mark(title,v!=baseline)+"   "+v+(percent?"%":"");
         Update(value);
         slider.ValueChanged+=(_,e)=>{
             int v=(int)Math.Round(e.NewValue);
@@ -128,10 +137,12 @@ public partial class MainWindow
         owner.Children.Add(slider);
     }
 
-    private void SetCover(int size)
+    private void SetCover(SurfaceMode mode,int size)
     {
-        if(Locked) return;
-        _settings.CoverSize=size;
+        if(mode!=SurfaceMode.Tray && _settings.Frame(mode==SurfaceMode.Mini).Locked)return;
+        if(mode==SurfaceMode.Main)_settings.MainCover=size;
+        else if(mode==SurfaceMode.Tray)_settings.TrayCover=size;
+        else _settings.CoverSize=size;
         MediaButtons.AlignTransport();
         _trayFlyout?.TrayMedia.AlignTransport();
         QueueFit();
@@ -139,18 +150,28 @@ public partial class MainWindow
 
     private void BuildOptionPages()
     {
-        foreach(var panel in new[]{WindowOptions,AeroOptions,PlayerOptions,GeneralLockPanel}) panel.Children.Clear();
-        Switch(GeneralLockPanel,LockLabel,Locked,v=>_settings.GeometryLocked=v);
+        foreach(var panel in new[]{WindowOptions,AeroOptions,PlayerOptions,GeneralLockPanel,DiagnosticOptions}) panel.Children.Clear();
+        Switch(GeneralLockPanel,LockLabel,Locked,v=>Frame.Locked=v);
         if(Locked) GeneralLockPanel.Children.Add(Caption(LockHint,true));
-        var sizing=Group(WindowOptions,L("Position and size","Размеры и положение"));
-        Switch(sizing,LockLabel,Locked,v=>_settings.GeometryLocked=v);
+        BuildDiagnostics();
+        foreach(var mode in new[]{SurfaceMode.Main,SurfaceMode.Mini})
+        {
+            var frame=_settings.Frame(mode==SurfaceMode.Mini);
+            var bounds=Group(WindowOptions,SurfaceName(mode));
+            Switch(bounds,LockLabel,frame.Locked,v=>frame.Locked=v);
+            Segment(bounds,SizeChoice(frame));
+            if(frame.Sizing==WindowSizing.Custom)
+            {
+                Segment(bounds,Axis(frame,true),true);
+                Segment(bounds,Axis(frame,false),true);
+            }
+            Switch(bounds,StretchTitle,frame.Stretch,v=>frame.Stretch=v);
+            bounds.Children.Add(Caption(L("Right-click a blank area of the window to fill the monitor width.",
+                "Чтобы занять всю ширину монитора, нажмите ПКМ на свободном месте окна."),true));
+        }
+        var sizing=Group(WindowOptions,L("Common options","Общие настройки"));
+        Switch(sizing,MiniLabel,_settings.HideMiniLabel,v=>_settings.HideMiniLabel=v);
         Switch(sizing,L("Always on top","Поверх остальных окон"),_settings.AlwaysOnTop,v=>_settings.AlwaysOnTop=v);
-        if(Locked) sizing.Children.Add(Caption(LockHint,true));
-        Segment(sizing,SizeChoice());
-        Switch(sizing,L("Limit enlargement to content size","Ограничивать увеличение окна размером содержимого"),
-            _settings.LimitGrowth,v=>_settings.LimitGrowth=v,!Locked && !Following);
-        if(Following) sizing.Children.Add(Caption(L("Fit content already limits the window. Your free-size preference is saved.",
-            "Размер уже ограничен содержимым. Выбор для свободного режима сохранён."),true));
         Segment(sizing,AlignChoice());
         var reset=new Button{Content=ResetTitle,IsEnabled=!Locked,Margin=new Thickness(2,4,2,0),Style=(Style)FindResource("PopupMenuBtnStyle")};
         reset.Click+=(_,_)=>ResetSize();
@@ -162,11 +183,22 @@ public partial class MainWindow
             Segment(group,TabsChoice(mode==SurfaceMode.Tray));
         }
         Segment(PlayerOptions,PercentChoice(SurfaceMode.Mini));
-        Range(PlayerOptions,CoverTitle,44,72,_settings.CoverSize,SetCover,!Locked);
+        foreach(var mode in new[]{SurfaceMode.Mini,SurfaceMode.Main,SurfaceMode.Tray})
+        {
+            var box=Group(PlayerOptions,SurfaceName(mode));
+            bool mini=mode==SurfaceMode.Mini;
+            Range(box,CoverTitle,mini?44:32,72,_settings.Cover(mode),i=>SetCover(mode,i),
+                mode==SurfaceMode.Tray || !_settings.Frame(mini).Locked,baseline:mini?60:40);
+            Switch(box,WideTitle,_settings.WideSeek(mode),v=>_settings.SetWideSeek(mode,v),baseline:true);
+        }
+        Segment(PlayerOptions,new Choice(L("Elapsed time and handle","Пройденная часть и бегунок"),
+            L("Neutral|Scarlet|Theme","Нейтральный|Алый|Цвет темы").Split('|'),(int)_settings.SeekColor,i=>_settings.SeekColor=(TimelineColor)i));
+        Switch(PlayerOptions,L("Allow rewind if native repeat is unavailable","Разрешить возврат к началу, если плеер не поддерживает повтор"),
+            _settings.AllowSeekRepeat,v=>_settings.AllowSeekRepeat=v);
         Segment(PlayerOptions,HeightChoice(),true);
         PlayerOptions.Children.Add(Caption(L("Auto keeps height at a screen edge. Fixed hides playback. With controls keeps inactive buttons.",
             "Авто сохраняет высоту у края экрана. Постоянная скрывает плеер. «С кнопками» оставляет неактивное управление."),true));
-        if(Locked) PlayerOptions.Children.Add(Caption(LockHint,true));
+        if(_settings.PlayerFrame.Locked) PlayerOptions.Children.Add(Caption(LockHint,true));
         foreach(var mode in Enum.GetValues<SurfaceMode>())
         {
             var g=_settings.Glass(mode);
@@ -176,15 +208,17 @@ public partial class MainWindow
                 mode==Mode && _glass is {NativeBlur:false});
             Range(group,uniform? L("Window opacity","Непрозрачность окна") : L("Background opacity","Непрозрачность фона"),
                 uniform?55:25,100,uniform?Math.Max(55,g.Opacity):g.Opacity,
-                i=>{g.Opacity=i; ApplyGlass();},true,true);
+                i=>{g.Opacity=i; ApplyGlass();},true,true,70);
+            Range(group,L("Control opacity","Непрозрачность элементов"),55,100,g.Controls,
+                i=>{g.Controls=i;ApplyGlass();},true,true,90);
             bool can=mode!=SurfaceMode.Tray && GlassEffect.CanBlur && !_settings.ReduceLoad;
             if(can && mode==Mode && g.Enabled && g.Blur>0 && _glass is {NativeBlur:false})
                 group.Children.Add(Caption(L("Windows declined blur. Using window opacity.",
                     "Windows отклонила запрос на размытие. Используется прозрачность окна."),true));
-            Switch(group,L("System blur","Системное размытие"),g.Blur>0 && can,v=>g.Blur=v?30:0,can);
+            Switch(group,L("System blur","Системное размытие"),g.Blur>0 && can,v=>g.Blur=v?30:0,can,can);
             group.Children.Add(Caption(can?L("Windows controls blur strength. Without blur the window fades as a whole.",
                 "Силу размытия выбирает Windows. Без него меняется прозрачность всего окна."):
-                mode==SurfaceMode.Tray?L("Tray uses background transparency only.","В трее доступна только прозрачность фона."):
+                mode==SurfaceMode.Tray?L("Tray transparency works without blur.","Прозрачность трея работает без размытия."):
                 L("Blur needs Windows 11 22H2 or later and standard power mode. Fallback fades the entire window.",
                 "Размытие доступно с Windows 11 22H2 без снижения нагрузки. Иначе прозрачность применяется ко всему окну."),true));
         }

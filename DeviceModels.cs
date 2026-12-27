@@ -74,7 +74,7 @@ public sealed partial class AppSettings
     public bool MediaArtwork { get; set; } = true;
     public int? WindowY { get; set; }
     public string LastTab { get; set; } = "Mixer";
-    public double UiScale { get; set; } = 1.0;
+    public double UiScale { get; set; } = 1.2;
     public string Theme { get; set; } = "Auto";
     public string IconStyle { get; set; } = "Ring";
     public string Language { get; set; } = "Auto";

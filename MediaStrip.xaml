@@ -42,7 +42,10 @@
             </Setter>
         </Style>
     </UserControl.Resources>
-    <Grid Background="Transparent" x:Name="LayoutRoot"><Border x:Name="Artwork" ToolTipService.InitialShowDelay="300" ToolTip="{Binding ElementName=TitleClip, Path=ToolTip}" CornerRadius="9" Width="40" Height="40" Margin="0,0,7,0" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+    <Grid Background="Transparent" x:Name="LayoutRoot"><Border x:Name="Artwork" ToolTipService.InitialShowDelay="300" ToolTip="{Binding ElementName=TitleClip, Path=ToolTip}" CornerRadius="9" Width="40" Height="40" Margin="0,0,7,0" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Image x:Name="FallbackLogo" Width="16" Height="16" Stretch="Uniform" Visibility="Collapsed"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
+        </Border>
         <StackPanel x:Name="MediaRows" VerticalAlignment="Center">
     <Grid x:Name="Surface" Height="42">
         <Grid.RowDefinitions>
@@ -67,7 +70,11 @@
                 </StackPanel>
             </StackPanel>
         </local:CaptionViewport>
-        <StackPanel Grid.Column="2" x:Name="Commands" Orientation="Horizontal" VerticalAlignment="Center">
+        <Viewbox Grid.Column="2" x:Name="Commands" StretchDirection="DownOnly" VerticalAlignment="Center">
+        <StackPanel x:Name="TransportKeys" Orientation="Horizontal">
+            <Button x:Name="SourceKey" Style="{StaticResource Transport}" Click="ChooseSource" ToolTip="Media source">
+                <Path Data="M1,2H15V12H1Z M5,15H11 M8,12V15 M6,5L10,7L6,9Z" StrokeThickness="1.4" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+            </Button>
             <Button Tag="177" Click="TransportClick" Style="{StaticResource Transport}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=PrevTrack}">
                 <Path Data="M0,0H2V12H0Z M13,0L3,6L13,12Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
@@ -77,13 +84,17 @@
             <Button Tag="176" Click="TransportClick" Style="{StaticResource Transport}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=NextTrack}">
                 <Path Data="M11,0H13V12H11Z M0,0L10,6L0,12Z" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
+            <Button x:Name="RepeatKey" Style="{StaticResource Transport}" Click="ChangeRepeat" ToolTip="Repeat track">
+                <Path Data="M2,8V5Q2,3 4,3H14 M11,0L14,3L11,6 M14,8V11Q14,13 12,13H2 M5,10L2,13L5,16 M7,7L8,6V10" StrokeThickness="1.4" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+            </Button>
         </StackPanel>
+        </Viewbox>
     </Grid>
     <Grid x:Name="SeekSpace" Height="18" Visibility="Collapsed" Background="Transparent">
         <Grid x:Name="SeekContents" Visibility="Hidden" TextElement.FontSize="10" TextElement.Foreground="{DynamicResource TextMutedBrush}">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock x:Name="PositionText" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
-            <local:VolumeSlider x:Name="SeekBar" Grid.Column="1" Margin="5,0" RailHeight="2" Minimum="0" Maximum="1000" Height="18" Focusable="False" Foreground="{DynamicResource SeekBrush}" Style="{StaticResource MinimalSliderStyle}" IsMoveToPointEnabled="False" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaSeek}" MouseEnter="PreviewPosition" MouseMove="PreviewPosition" MouseLeave="EndPreview" ValueChanged="PositionChanged" DragFinished="PositionFinished"/>
+            <local:VolumeSlider x:Name="SeekBar" Tag="Timeline" Grid.Column="1" Margin="5,0" RailHeight="2" Minimum="0" Maximum="1000" Height="18" Focusable="False" Foreground="{DynamicResource SeekBrush}" Style="{StaticResource MinimalSliderStyle}" IsMoveToPointEnabled="False" AutomationProperties.Name="{Binding Source={x:Static local:Loc.Instance}, Path=MediaSeek}" MouseEnter="PreviewPosition" MouseMove="PreviewPosition" MouseLeave="EndPreview" ValueChanged="PositionChanged" DragFinished="PositionFinished"/>
             <TextBlock x:Name="DurationText" Grid.Column="2" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
             <Canvas Grid.ColumnSpan="3" IsHitTestVisible="False">
                 <Border x:Name="PreviewBadge" Visibility="Collapsed" Canvas.Top="-19" CornerRadius="5" Padding="6,1" Background="{DynamicResource PopupBgBrush}" BorderBrush="{DynamicResource PopupBorderBrush}" BorderThickness="1">
