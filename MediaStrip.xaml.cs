@@ -57,13 +57,18 @@ public partial class MediaStrip : UserControl
     private bool _art, _hasMedia, _compact;
     private FrameworkElement? _action;
     private Border? _card;
+    private Grid? _header, _volumeRow;
     private Thickness _actionMargin;
+    private double _transportButtonHeight;
 
-    internal void AlignAction(FrameworkElement action,Border card)
+    internal void AlignAction(FrameworkElement action,Border card,Grid header,Grid volumeRow)
     {
         _card=card;
+        _header=header;
+        _volumeRow=volumeRow;
         _action=action;
         _actionMargin=action.Margin;
+        _transportButtonHeight=action.Height;
         AlignTransport();
     }
 
@@ -110,22 +115,47 @@ public partial class MediaStrip : UserControl
         double pad=wide && art?Math.Max(0,(size-Surface.Height)/2):0;
         MediaRows.Margin=new Thickness(wide?0:inset,0,0,0);
         double space=ActualWidth>0?ActualWidth:(_compact?222:306);
-        double actionWidth=_action!=null && _actionAvailable ? _action.Width+_actionMargin.Left+_actionMargin.Right:0;
+        var slot=s.LoudnessSlot(_action!=null && _actionAvailable,_hasMedia,Place);
+        double buttonWidth=_action!=null ? _action.Width+_actionMargin.Left+_actionMargin.Right : 0;
+        double actionWidth=slot==LoudnessPosition.Below ? buttonWidth : 0;
         double max=space-inset-actionWidth-(above || idle?0:(_compact?31:52));
         Commands.MaxWidth=Math.Clamp(max,76,_large?226:_compact?154:182);
         Surface.Margin=new Thickness(wide?inset:0,pad,actionWidth,pad);
-        if (_action==null) return;
+        if (_action==null || _header==null || _volumeRow==null || _card==null) return;
+
+        // Keep the same button and click handler. The picker owns the last header column.
+        bool top=slot==LoudnessPosition.Above;
+        bool right=slot==LoudnessPosition.Right;
+        bool below=slot==LoudnessPosition.Below;
+        var headerMargin=new Thickness(0,0,top?buttonWidth:0,4);
+        var rowMargin=new Thickness(0,0,right?buttonWidth:0,0);
+        var visible=slot==LoudnessPosition.Hidden ? Visibility.Collapsed : Visibility.Visible;
+        var stripMargin=new Thickness(0,height>0?3:0,0,0);
         var margin=_actionMargin;
-        bool hasAction=_actionAvailable && (!s.PlayerVisible(Place) || show);
-        _action.Visibility=hasAction?Visibility.Visible:Visibility.Collapsed;
-        if (Visibility==Visibility.Visible)
+        if (top) margin.Bottom=4;
+        if (below)
         {
-            // Center loudness on the transport row even when the text uses two lines.
-            double caption=above?Surface.Height-ControlsRow.Height.Value:0;
-            double content=height-(seek?SeekSpace.Height:0);
-            margin.Top=Math.Max(0,(content+caption-_action.Height)/2);
+            margin.Top=3;
+            if (s.PlayerVisible(Place) && show)
+            {
+                double caption=above?Surface.Height-ControlsRow.Height.Value:0;
+                double content=height-(seek?SeekSpace.Height:0);
+                margin.Top+=Math.Max(0,(content+caption-_transportButtonHeight)/2);
+            }
         }
-        if (_action.Margin!=margin) _action.Margin=margin;
+        int row=top?0:right?1:2;
+        if (_action.Visibility==visible && Grid.GetRow(_action)==row && _action.Margin==margin &&
+            _header.Margin==headerMargin && _volumeRow.Margin==rowMargin && Margin==stripMargin) return;
+        _header.Margin=headerMargin;
+        _volumeRow.Margin=rowMargin;
+        Margin=stripMargin;
+        Grid.SetRow(_action,row);
+        Grid.SetColumnSpan(_action,top?1:2);
+        _action.Height=below?_transportButtonHeight:top?20:22;
+        _action.VerticalAlignment=below?VerticalAlignment.Top:VerticalAlignment.Center;
+        _action.Margin=margin;
+        _action.Visibility=visible;
+        ContentHeight.InvalidatePath(_action,_card);
     }
 
     public MediaStrip()
@@ -148,7 +178,8 @@ public partial class MediaStrip : UserControl
         _options=settings;
         SeekBar.SetResourceReference(ForegroundProperty,settings.SeekColor switch
         {
-            TimelineColor.Scarlet=>"ScarletSeekBrush",TimelineColor.Accent=>"AccentBrush",_=>"SeekBrush"
+            TimelineColor.Auto=>"AutoSeekBrush",
+            _=>TimelinePalette.Resolve(settings.SeekColor,DateTime.Today)
         });
         source.SyncRepeat(this);
         UpdateArtwork(_art ? (Artwork.Background as ImageBrush)?.ImageSource : null,FallbackLogo.Source);
@@ -301,7 +332,7 @@ internal sealed partial class MediaSession : IDisposable
 
     private void Publish()
     {
-        bool hasMedia=_session!=null && HasMedia(_status,_title,_artist,_cover!=null);
+        bool hasMedia=_session!=null && Hub.ObserveTrack(_session,_status,_title,_artist,_cover!=null);
         bool? playing=_status switch
         {
             Status.Playing => true,
@@ -363,14 +394,6 @@ internal sealed partial class MediaSession : IDisposable
         _cover = _fallbackLogo = null;
         _status = null;
     }
-
-    // Paused media still has a track. A stopped session may retain old metadata.
-    internal static bool HasMedia(Status? status,string title,string artist,bool cover) => status switch
-    {
-        Status.Closed or Status.Stopped => false,
-        Status.Playing or Status.Paused => true,
-        _ => title.Length!=0 || artist.Length!=0 || cover
-    };
 
     private void RefreshPlayback()
     {

@@ -63,8 +63,8 @@ public partial class MainWindow : Window
     private bool _fittingWindow;
     private double MiniInnerWidth => _settings.MiniInnerWidth;
     private double PreferredWidth => Math.Round((_miniActive ? MiniInnerWidth : BaseInnerWidth) * _uiScale + OuterBorderMargin);
-    private double? _tabBottom;
-    private bool _isExplicitExit;
+    private double? _pendingBottom;
+    private bool _isExplicitExit, _sessionEnding;
     private bool _runtimeInitialized;
     private bool _pendingPopupScaleUpdate;
     private bool _isDraggingItem;
@@ -94,8 +94,8 @@ public partial class MainWindow : Window
         Icon = AppIcons.Image(SelectedIcon, TrayIconHost.ResolveTaskbarOutlineColor());
         Topmost = _settings.AlwaysOnTop;
 
-        MediaButtons.AlignAction(MasterLoudnessButton,MasterCard);
-        MediaButtons.SizeChanged+=MediaHeightChanged;
+        MediaButtons.AlignAction(MasterLoudnessButton,MasterCard,MasterHeader,MasterVolumeRow);
+        MasterActions.SizeChanged+=MediaHeightChanged;
         AudioBody.AppRows=AppStack;
         AudioBody.AppHeading=AppsHeading;
         AppsList.ItemsSource = _appSessions;
@@ -197,7 +197,7 @@ public partial class MainWindow : Window
     private void RefreshJumpList()
     {
         if (_audioManager != null && !_isExplicitExit)
-            DeviceJumpList.Apply(_audioManager.GetActiveRenderDevices(_settings.RenderOrder));
+            DeviceJumpList.Apply(_audioManager.GetActiveRenderDevices(_settings.RenderOrder),_settings.HideMenuProvider);
     }
 
     internal void SelectJumpOutput(string id)
@@ -222,6 +222,7 @@ public partial class MainWindow : Window
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
 
+        RememberWindowVisibility(true);
         Topmost = _settings.AlwaysOnTop;
         Activate();
         ApplyGlass();
@@ -263,6 +264,24 @@ public partial class MainWindow : Window
         _audioManager?.ClearTransientCaches();
     }
 
+    private void RememberWindowVisibility(bool visible)
+    {
+        if (!_runtimeInitialized || _isExplicitExit || _sessionEnding || _settings.LastWindowVisible==visible) return;
+        _settings.LastWindowVisible=visible;
+        SettingsStore.Save(_settings);
+    }
+
+    internal void SaveSession(bool ending=false)
+    {
+        if (!_runtimeInitialized || _sessionEnding) return;
+        _sessionEnding=ending;
+        // A jump-list task can run in the background without ever opening the window.
+        // In that case preserve the last interactive session.
+        if (IsVisible) _settings.LastWindowVisible=WindowState!=WindowState.Minimized;
+        SaveWindowPosition();
+        SettingsStore.Save(_settings);
+    }
+
     public void HandleExitApplication()
     {
         if (_isExplicitExit) return;
@@ -280,8 +299,7 @@ public partial class MainWindow : Window
         _themeRefreshDebounceTimer.Stop();
         _idleTrimTimer.Stop();
 
-        SaveWindowPosition();
-        SettingsStore.Save(_settings);
+        SaveSession();
 
         ThemeManager.ThemeChanged -= OnThemeChanged;
         Loc.Instance.LanguageChanged -= OnLanguageChanged;
@@ -509,7 +527,7 @@ public partial class MainWindow : Window
         bounds.MaxSize = new POINT { X = info.rcWork.Right - info.rcWork.Left, Y = info.rcWork.Bottom - info.rcWork.Top };
         if(FixedBounds && WindowState==WindowState.Normal && GetWindowRect(hwnd,out var pinned))
             bounds.MinTrackSize=bounds.MaxTrackSize=new POINT{X=pinned.Right-pinned.Left,Y=pinned.Bottom-pinned.Top};
-        else if (!Locked && _naturalHeight>0 && WindowState==WindowState.Normal)
+        else if (!_fittingWindow && !Locked && _naturalHeight>0 && WindowState==WindowState.Normal)
         {
             var dpi=VisualTreeHelper.GetDpi(this);
             int w=Math.Min(bounds.MaxSize.X,(int)Math.Ceiling(PreferredWidth*dpi.DpiScaleX));
@@ -559,6 +577,8 @@ public partial class MainWindow : Window
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         if (_isExplicitExit) return;
+        _pendingBottom=null;
+        if (IsVisible) RememberWindowVisibility(WindowState!=WindowState.Minimized);
         QueueAdapt();
         ApplyGlass();
         if (MaximizeGlyph != null)
@@ -579,11 +599,12 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
-        // Explicit shutdown already saved settings in HandleExitApplication.
-        if (_isExplicitExit) return;
+        // A shutdown close must not overwrite the pre-shutdown state as a close to tray.
+        if (_isExplicitExit || _sessionEnding) return;
 
         if (_settings.MinimizeToTrayOnClose)
         {
+            _settings.LastWindowVisible=false;
             SaveWindowPosition();
             SettingsStore.Save(_settings);
             e.Cancel = true;
@@ -656,11 +677,8 @@ public partial class MainWindow : Window
             MeterMotion.Clear(MasterMeterTransform);
             MeterMotion.Clear(MainMicMeterTransform);
         }
-        if (!options.HighlightActivity)
-        {
-            MasterCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
-            MainMicCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
-        }
+        CardAppearance.Highlight(MasterCard,options.HighlightActivity && _masterPeak>0.015,"AccentSoftBorderBrush");
+        CardAppearance.Highlight(MainMicCard,options.HighlightActivity && _micPeak>0.015,"CommsAccentBrush");
     }
 
     private void UpdateMeters()
@@ -674,9 +692,7 @@ public partial class MainWindow : Window
             : _audioManager.GetEndpointPeakLevel(EDataFlow.eRender, _masterDeviceId);
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
         if (_settings.SignalMetersFor(_miniActive)) MeterMotion.Show(MasterMeterTransform, _masterPeak, _settings);
-        MasterCard.BorderBrush = _settings.HighlightActivity && _masterPeak > 0.015
-            ? ThemeManager.GetBrush("AccentSoftBorderBrush")
-            : ThemeManager.GetBrush("CardBorderBrush");
+        CardAppearance.Highlight(MasterCard,_settings.HighlightActivity && _masterPeak>0.015,"AccentSoftBorderBrush");
 
         // 2. Живой уровень микрофона
         if (MainMicSection.Visibility == Visibility.Visible && MainMicSection.ActualHeight >= 30 && MainMicSection.TranslatePoint(new Point(),AudioBody).Y < AudioBody.ActualHeight)
@@ -686,9 +702,7 @@ public partial class MainWindow : Window
                 : _audioManager.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
             _micPeak = SmoothPeak(_micPeak, rawMic);
             MeterMotion.Show(MainMicMeterTransform, _micPeak, _settings);
-            MainMicCard.BorderBrush = _settings.HighlightActivity && _micPeak > 0.015
-                ? ThemeManager.GetBrush("CommsAccentBrush")
-                : ThemeManager.GetBrush("CardBorderBrush");
+            CardAppearance.Highlight(MainMicCard,_settings.HighlightActivity && _micPeak>0.015,"CommsAccentBrush");
         }
 
         if (_miniActive || TabMixer.IsChecked != true) return;
@@ -706,6 +720,7 @@ public partial class MainWindow : Window
                 var app = _appSessions[i];
                 if (!app.OnScreen) continue;
                 float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+                Media.ObserveAudio(app,peak);
                 app.UpdatePeakLevel(peak);
             }
 
@@ -749,6 +764,7 @@ public partial class MainWindow : Window
         if(FixedBounds) { QueueAdapt(); return; }
         double minimum=ContentMinimumHeight(scale);
         if (Math.Abs(MinHeight-minimum)<.01) return;
+        if (minimum>ActualHeight) RememberResizeAnchor();
         bool previous=_applyingScale;
         _applyingScale=true;
         try { MinHeight=minimum; }
@@ -758,7 +774,7 @@ public partial class MainWindow : Window
     private void ApplyUiScale(double scale, bool clampToMonitor)
     {
         if(FixedBounds) { SetContentWidth(); QueueAdapt(); return; }
-        _tabBottom = null;
+        RememberResizeAnchor();
         scale = Math.Clamp(Math.Round(scale, 2), MinUiScale, MaxUiScale);
         _uiScale = scale;
 
@@ -990,15 +1006,7 @@ public partial class MainWindow : Window
 
         if(Following) _manualHeightOverride = false;
 
-        // Capture the actual on-screen bottom, even for a window initially centered by Windows.
-        _tabBottom = null;
-        if (_settings.ReverseOrder && WindowState == WindowState.Normal)
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out var bounds))
-                _tabBottom = bounds.Bottom / VisualTreeHelper.GetDpi(this).DpiScaleY;
-            else if (double.IsFinite(Top)) _tabBottom = Top + ActualHeight;
-        }
+        RememberResizeAnchor();
 
         _settings.LastTab = sender == TabInput ? "Input" : sender == TabOutput ? "Output" : "Mixer";
         ApplyTabSelection(_settings.LastTab);
@@ -1105,27 +1113,47 @@ public partial class MainWindow : Window
         double target = MeasureTabHeight(work.Height - 8);
         if (_miniActive && !Following && HeightRule!=AxisRule.Maximum && LayoutOrder.ValidMiniHeight(_settings.MiniHeight) is double miniHeight)
             target = Math.Max(target, miniHeight * _uiScale);
-        // Keep height and position on the same pixel grid at 125% and 150% DPI.
-        if (_settings.ReverseOrder && _tabBottom.HasValue)
+        FitHeightAtCurrentEdge(work,target);
+    }
+
+    private (double Top,double Bottom) CurrentEdges()
+    {
+        var hwnd=new WindowInteropHelper(this).Handle;
+        if (hwnd!=IntPtr.Zero && GetWindowRect(hwnd,out var rect))
         {
-            double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
-            target = Math.Ceiling(target * scale) / scale;
+            double scale=VisualTreeHelper.GetDpi(this).DpiScaleY;
+            return (rect.Top/scale,rect.Bottom/scale);
         }
-        var placement = LayoutOrder.Place(Top, _settings.ReverseOrder ? _tabBottom : null,
-            target, MinHeight, work.Top, work.Bottom);
+        return (Top,Top+ActualHeight);
+    }
+
+    // WPF can enlarge the native window as soon as MinHeight is assigned. Capture
+    // the edge before that assignment and consume it just once during the next fit.
+    private void RememberResizeAnchor()
+    {
+        if (_pendingBottom==null && _settings.ReverseOrder && _geometryActive && IsLoaded && IsVisible &&
+            WindowState==WindowState.Normal && !_nativeMove && !_restoreQueued && !IgnoreAutoFit)
+            _pendingBottom=CurrentEdges().Bottom;
+    }
+
+    private void FitHeightAtCurrentEdge(Rect work,double target)
+    {
+        var edges=CurrentEdges();
+        int pinned=_miniActive && !_restoreQueued && ModePoint is { } mini && mini.Id==DisplayInfo.For(this).Id
+            ? mini.EdgeY : 0;
+        bool reverse=_settings.ReverseOrder && _geometryActive && !_restoreQueued && pinned!=-1;
+        var placement=LayoutOrder.FitLive(reverse,edges.Top,edges.Bottom,_pendingBottom,target,MinHeight,
+            work.Top,work.Bottom,VisualTreeHelper.GetDpi(this).DpiScaleY);
+        _pendingBottom=null;
         double y=placement.Top;
-        if (_miniActive && !_restoreQueued && ModePoint is { } mini && mini.Id==DisplayInfo.For(this).Id)
-        {
-            if (mini.EdgeY==1) y=work.Bottom-placement.Height;
-            if (mini.EdgeY==-1) y=work.Top;
-        }
+        if (pinned==1) y=work.Bottom-placement.Height;
+        if (pinned==-1) y=work.Top;
         ApplyWindowPlacement(y, placement.Height);
     }
 
     private void ApplyWindowPlacement(double top, double height)
     {
         if(FixedBounds) return;
-        if (double.IsFinite(Top) && Math.Abs(Top - top) <= .01 && Math.Abs(Height - height) <= .01) return;
         _fittingWindow = true;
         try
         {
@@ -1146,7 +1174,7 @@ public partial class MainWindow : Window
 
     private void RefreshMixer()
     {
-        if (_audioManager == null || VolumeBusy) return;
+        if (_audioManager == null || VolumeBusy || _isDraggingItem) return;
         Media.Probe();
         MediaButtons.RefreshOverlay();
 
@@ -1173,6 +1201,7 @@ public partial class MainWindow : Window
             }
             MasterCard.Visibility = !_miniActive && TabInput.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
             MasterCard.IsEnabled = master.HasDevice;
+            MediaButtons.SetActionAvailable(master.HasDevice);
             MasterSlider.Value = master.VolumePercent;
             ApplyMasterVisuals(master.VolumePercent, master.IsMuted);
 
@@ -1212,7 +1241,8 @@ public partial class MainWindow : Window
                 _settings.FavoriteApps,
                 _settings.HiddenApps,
                 _settings.AppOrder,
-                cacheMeters: _settings.NeedPeaks);
+                cacheMeters: _settings.NeedPeaks, sampleForOrder: _settings.PrioritizePlayingApps);
+            if(_settings.PrioritizePlayingApps)Media.SortApps(groups.Visible,_settings.ReverseOrder);
 
             bool sizeChanged = groups.Visible.Count != _appSessions.Count ||
                 groups.Hidden.Count != _hiddenAppSessions.Count || (NoAppsText.Visibility == Visibility.Visible) !=
@@ -1290,11 +1320,18 @@ public partial class MainWindow : Window
     private void ApplyMasterVisuals(int percent, bool isMuted)
     {
         bool effMuted = isMuted || percent <= 0;
-        MasterPercentText.Text = effMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        MasterPercentText.Text = isMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        string action=Loc.Instance.IsEnglish?(isMuted?"Unmute output":"Mute output"):
+            (isMuted?"Включить звук устройства":"Выключить звук устройства");
+        if(!Equals(MasterMuteBtn.ToolTip,action))
+        {
+            MasterMuteBtn.ToolTip=action;
+            System.Windows.Automation.AutomationProperties.SetName(MasterMuteBtn,action);
+        }
         MasterSlider.Foreground = effMuted
             ? ThemeManager.GetBrush("TextSubtleBrush")
             : ThemeManager.GetBrush("AccentBrush");
-        MasterMuteIcon.Data = effMuted
+        MasterMuteIcon.Data = isMuted
             ? IconAssets.SpeakerOffGeometry
             : IconAssets.SpeakerOnGeometry;
         MasterFillClip.Rect = SafeClipRect(IconAssets.CreateSpeakerFillClipRect(percent, isMuted));
@@ -1324,13 +1361,22 @@ public partial class MainWindow : Window
         if (SettingsPopup.PlacementTarget != TopBarBorder) SettingsPopup.IsOpen = false;
     }
 
-    internal void OpenSettings(FrameworkElement target)
+    internal void OpenSettings(FrameworkElement target, PlayerPlace? requestedPlayer = null)
     {
         if ((DateTime.UtcNow - _settingsPopupClosedAt).TotalMilliseconds < 200)
             return;
 
         _editDisplay=target==TopBarBorder ? DisplayInfo.For(this).Key : (_trayDisplay ?? DisplayInfo.Cursor()).Key;
         SettingsPopup.PlacementTarget = target;
+        var origin = target == TopBarBorder ? Mode :
+            _trayFlyout?.LastMode == TrayFlyoutMode.Mini ? SurfaceMode.Mini : SurfaceMode.Tray;
+        if (requestedPlayer is { } player)
+            EditLayout(player);
+        else
+        {
+            _editSurface = origin;
+            if (origin == SurfaceMode.Mini) _miniPlace = target == TopBarBorder ? 0 : 1;
+        }
         _isUpdatingUi = true;
         SyncSettingsControls();
         _isUpdatingUi = false;
@@ -1361,7 +1407,7 @@ public partial class MainWindow : Window
         _settings.ReverseOrder = ReverseOrderCheck.IsChecked == true;
         SettingsStore.Save(_settings);
         if (sender != ReverseOrderCheck) return;
-        _tabBottom = null;
+        _pendingBottom = null;
         ApplyOrder();
         FitContent();
         UpdateSettingsPopupOffset();
@@ -1433,10 +1479,13 @@ public partial class MainWindow : Window
     {
         if(_runtimeInitialized)Diagnostics.Log.Configure(_settings.LogErrors,_settings.DetailedDiagnostics);
         PinButton.Background = _settings.AlwaysOnTop ? ThemeManager.GetBrush("AccentSoftBgBrush") : Brushes.Transparent;
+        CardAppearance.Apply(this,_settings);
         MediaVolume.ApplyLabels(_settings.MiniPlayer ? SurfaceMode.Mini : SurfaceMode.Main,_settings,MasterHeader,MasterDeviceName,
             MasterPercentText,MasterInlinePercent);
         ContentHeight.InvalidatePath(MasterHeader,MasterCard);
         Media.ApplyPlayers(_settings);
+        Resources["DeviceLoudnessVisibility"] = _settings.LoudnessButton==LoudnessPosition.Hidden
+            ? Visibility.Collapsed : Visibility.Visible;
         MediaButtons.Configure(Media, _settings);
         MiniSignalMeterCheck.IsEnabled=_settings.SignalMeters;
         ScrollMediaTitleCheck.IsEnabled=_settings.MediaCommands;
@@ -1496,7 +1545,7 @@ public partial class MainWindow : Window
         _geometryActive=false;
         if (WindowState==WindowState.Maximized)WindowState=WindowState.Normal;
         _manualHeightOverride=_externalPlacement=false;
-        _tabBottom=null;
+        _pendingBottom=null;
         _lastWideDisplay=null;
         // Native tracking must not apply the preceding mode's measured height.
         _naturalHeight=0;
@@ -1511,7 +1560,6 @@ public partial class MainWindow : Window
         AudioBody.Margin = enabled ? new Thickness(4, 1, 4, 3) : new Thickness(11, 10, 11, 11);
         MasterCard.BorderThickness=enabled?new Thickness(0):new Thickness(1);
         MasterCard.CornerRadius=new CornerRadius(enabled?13:10);
-        MasterCard.SetResourceReference(Border.BackgroundProperty,enabled?"WindowBgBrush":"CardBgBrush");
         TopBarBorder.Background=Brushes.Transparent;
         MasterCard.Padding = enabled ? new Thickness(8, 5, 8, 5) : new Thickness(10, 8, 10, 8);
 
@@ -2057,8 +2105,22 @@ public partial class MainWindow : Window
     private void MasterMute_Click(object sender, RoutedEventArgs e)
     {
         if (_audioManager == null) return;
-        _audioManager.SetMasterMute(!_masterMuted);
-        RefreshMixer();
+        TogglePlaybackMute(_masterDeviceId);
+    }
+
+    internal void TogglePlaybackMute(string? id)
+    {
+        if(_audioManager==null)return;
+        bool applied=_audioManager.ToggleMasterMute(id);
+        NotifyExternalAudioChange();
+        ScheduleSystemAudioRefresh();
+        if(!applied)
+        {
+            Diagnostics.Log.Write("Playback mute was not confirmed",null);
+            MessageBox.Show(L("Windows could not confirm the mute change. Check the current output device.",
+                "Windows не подтвердила изменение звука. Проверьте текущее устройство вывода."),
+                "AudioSwitch",MessageBoxButton.OK,MessageBoxImage.Information);
+        }
     }
 
     private void MainMicSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -2140,7 +2202,7 @@ public partial class MainWindow : Window
 
                 var item = new MenuItem
                 {
-                    Header = dev.Title,
+                    Header = dev.HasSubtitle && !_settings.HideMenuProvider?dev.Title+" · "+dev.Subtitle:dev.Title,
                     IsChecked = isSelected,
                     Style = itemStyle
                 };
@@ -2185,7 +2247,7 @@ public partial class MainWindow : Window
         DisplayInfo.Clear();
         RecoverMonitor();
         if (_trayFlyout?.IsVisible==true) Dispatcher.BeginInvoke(DispatcherPriority.Loaded,RefreshTrayDisplay);
-        _tabBottom = null;
+        _pendingBottom = null;
         if (!IsLoaded) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {

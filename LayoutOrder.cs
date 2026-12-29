@@ -23,6 +23,17 @@ internal readonly record struct LayoutOrder(int Bar, int Speaker, int Microphone
         return height;
     }
 
+    // A media session or an app row may change height without a tab click. Use the
+    // current physical edge on every pass, including after a manual move or DPI change.
+    internal static (double Top,double Height) FitLive(bool reverse,double top,double bottom,
+        double? beforeResize,double desired,double minimum,double workTop,double workBottom,double dpi)
+    {
+        if (!reverse) return Place(top,null,desired,minimum,workTop,workBottom);
+        double anchor=beforeResize??bottom;
+        double height=Math.Ceiling(desired*dpi)/dpi;
+        return Place(top,anchor,height,minimum,workTop,workBottom);
+    }
+
     // In reversed mode retain the bottom edge through both layout passes.
     // The viewport scrolls if there is insufficient room above the tab strip.
     internal static (double Top, double Height) Place(double currentTop, double? fixedBottom,
@@ -32,12 +43,14 @@ internal readonly record struct LayoutOrder(int Bar, int Speaker, int Microphone
         double end = Math.Max(start + minimum, workBottom - 4);
         if (fixedBottom is double anchor && double.IsFinite(anchor))
         {
-            double bottom = Math.Clamp(anchor, start + minimum, end);
+            // An edge already flush with the taskbar must not jump by the default inset.
+            double bottom = Math.Clamp(anchor, Math.Min(start+minimum,workBottom), workBottom);
             double height = Math.Clamp(desired, minimum, Math.Max(minimum, bottom - start));
             return (bottom - height, height);
         }
         double fit = Math.Clamp(desired, minimum, Math.Max(minimum, end - start));
         double top = double.IsFinite(currentTop) ? currentTop : (start + end - fit) / 2;
+        if (top>=workTop && top<start) start=top;
         return (Math.Clamp(top, start, Math.Max(start, end - fit)), fit);
     }
 

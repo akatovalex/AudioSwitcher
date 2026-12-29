@@ -52,7 +52,7 @@ public partial class MainWindow
             Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         ReleaseMouseCapture();
         SettingsPopup.IsOpen = false;
-        _tabBottom = null;
+        _pendingBottom = null;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || Mouse.LeftButton != MouseButtonState.Pressed) return;
         SendMessageW(hwnd, 0x00A1, 2, GetMessagePos()); // WM_NCLBUTTONDOWN, HTCAPTION

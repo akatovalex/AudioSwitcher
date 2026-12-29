@@ -23,7 +23,7 @@ public partial class MainWindow
 
     private void SaveWindowPosition()
     {
-        if (_placingTile || _restoreQueued || !IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
+        if (_applyingProfile || _placingTile || _restoreQueued || !IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
         if (_miniActive) _settings.MiniMaximized = WindowState == WindowState.Maximized;
         else _settings.NormalMaximized = WindowState == WindowState.Maximized;
         if (WindowState == WindowState.Maximized)
@@ -67,6 +67,7 @@ public partial class MainWindow
     private void RestoreModePosition()
     {
         if (_restoreQueued || !IsLoaded || !IsVisible || _isExplicitExit) return;
+        _pendingBottom=null;
         _restoreQueued = true;
         int version=++_placementVersion;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
@@ -157,6 +158,7 @@ public partial class MainWindow
         switch (msg)
         {
             case 0x0231: // WM_ENTERSIZEMOVE
+                _pendingBottom=null;
                 ++_placementVersion;
                 _restoreQueued=false;
                 _nativeMove = true;
@@ -167,7 +169,7 @@ public partial class MainWindow
                 break;
             case 0x0232: // WM_EXITSIZEMOVE
                 _nativeMove = false;
-                _tabBottom = null;
+                _pendingBottom = null;
                 if (_nativeResize && WindowState == WindowState.Normal)
                 {
                     var display=DisplayInfo.For(this);

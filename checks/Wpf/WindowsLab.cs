@@ -82,6 +82,54 @@ internal static class WindowsLab
             if(quit)return;
             window.Show();
             Series("main",40);
+            if(quit)return;
+            void VerifyMotion(bool running)
+            {
+                if(quit)return;
+                bool allowed=running && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+                if(source.FestiveTrim.Running!=allowed || source.FallingSnow.Running!=allowed ||
+                    source.FestiveTrim.AnimatedBrushCount!=(allowed?HolidayMotionPolicy.Phases:0) ||
+                    source.FallingSnow.LayerCount!=(allowed?HolidayMotionPolicy.Snow.Count:0))
+                    throw new InvalidOperationException("Unexpected animation state for "+window.WindowState);
+            }
+            settings.HolidayLights=settings.ExtraLights=DecorationMode.On;
+            ThemeManager.SetDecorations(settings);
+            Series("festive-static",32);
+            VerifyMotion(false);
+            settings.GarlandMotion=settings.BackgroundSnow=DecorationMode.On;
+            ThemeManager.SetDecorations(settings);
+            Series("festive-motion",48);
+            VerifyMotion(true);
+            if(quit)return;
+            settings.PauseHolidayMotion=true;
+            ThemeManager.SetDecorations(settings);
+            Series("festive-paused",24);
+            VerifyMotion(false);
+            if(quit)return;
+            settings.PauseHolidayMotion=false;
+            ThemeManager.SetDecorations(settings);
+            Series("festive-resumed",16);
+            VerifyMotion(true);
+            if(quit)return;
+            window.WindowState=WindowState.Minimized;
+            Series("festive-minimized",12);
+            VerifyMotion(false);
+            if(quit)return;
+            window.WindowState=WindowState.Normal;
+            Series("festive-restored",12);
+            VerifyMotion(true);
+            if(quit)return;
+            window.Hide();
+            Series("festive-hidden",12);
+            VerifyMotion(false);
+            if(quit)return;
+            window.Show();
+            Series("festive-reopened",12);
+            VerifyMotion(true);
+            ThemeManager.SetDecorations(DecorationMode.Auto,DecorationMode.Auto);
+            Series("festive-stopped",8);
+            VerifyMotion(false);
+            if(quit)return;
             settings.MiniPlayer=true;
             source.ApplyNewSettings();
             window.Width=272;window.Height=224;
@@ -97,6 +145,20 @@ internal static class WindowsLab
             Series("overlay-6.7Hz",60,i=>window.TaskbarItemInfo.Overlay=frames[i%11]);
             window.TaskbarItemInfo.Overlay=null;
             Series("icons-restored",32);
+            if(!SystemParameters.HighContrast)
+            {
+                var option=new GlassOptions{Enabled=true,Constant=true,Opacity=73,Controls=90,Blur=0};
+                GlassEffect.Update(ref glass,window,source.MainCardBorder,option,false,true);
+                Series("opacity-without-blur",12,i=>{if(i==5)window.Width+=8;});
+                if(quit)return;
+                if(glass?.AlphaIsApplied(73)!=true)throw new InvalidOperationException("Native opacity did not survive resize.");
+                option.Constant=false;
+                GlassEffect.Update(ref glass,window,source.MainCardBorder,option,false,true);
+                Series("opacity-held",8);
+                if(quit)return;
+                if(glass?.AlphaIsApplied(100)!=true)throw new InvalidOperationException("Opaque menu state was not restored.");
+                Console.WriteLine("Windows confirmed 73% constant opacity, resize, and return to 100% without blur.");
+            }
             foreach(var mode in new[]{"glass-off","transparent","system-blur","reduced"})
             {
                 var opt=new GlassOptions{Enabled=mode!="glass-off",Blur=mode=="transparent"?0:30};

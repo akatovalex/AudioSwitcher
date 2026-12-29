@@ -9,7 +9,8 @@ namespace AudioSwitch;
 
 public sealed partial class Loc
 {
-    public string DiagnosticsTitle=>IsEnglish?"Diagnostics":"Диагностика";
+    public string DiagnosticsTitle => IsEnglish ? "Settings and diagnostics" : "Настройки и диагностика";
+    public string LogTitle => IsEnglish ? "Error log" : "Журнал ошибок";
 }
 
 public partial class MainWindow
@@ -19,16 +20,32 @@ public partial class MainWindow
     private void BuildDiagnostics()
     {
         var log=Diagnostics.Log;
-        void Command(Panel host,string text,Action execute)
+        void Command(Panel host,string id,string glyph,string text,Action execute)
         {
-            var button=new Button{Content=text,Margin=new Thickness(2,4,2,0),Style=(Style)FindResource("PopupMenuBtnStyle")};
+            var row=new DockPanel();
+            row.Children.Add(new TextBlock { FontFamily=new FontFamily("Segoe MDL2 Assets"), FontSize=13,
+                Text=glyph, Margin=new Thickness(0,0,8,0), VerticalAlignment=VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text=text,TextWrapping=TextWrapping.Wrap });
+            var button=new Button { Content=row,Style=(Style)FindResource("PopupMenuBtnStyle"),
+                HorizontalContentAlignment=HorizontalAlignment.Stretch };
+            System.Windows.Automation.AutomationProperties.SetName(button,text);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(button,id);
             button.Click+=(_,_)=>execute();
             host.Children.Add(button);
         }
-        GeneralLockPanel.Children.Add(Caption(L("●  A dot or line marks a changed setting","●  Точка или линия отмечает изменённую настройку"),true));
-        Command(GeneralLockPanel,L("Restore defaults","Настройки по умолчанию"),()=>RestoreDefaults(false));
-        Command(GeneralLockPanel,L("Full reset","Полный сброс"),()=>RestoreDefaults(true));
-        var box=Group(DiagnosticOptions,Loc.Instance.DiagnosticsTitle);
+        var transfer=Group(ProfileCommands,L("Import and export","Перенос настроек"));
+        Command(transfer,"ExportPreferences","\uE898",L("Export settings…","Экспорт настроек…"),ExportPreferences);
+        Command(transfer,"ImportPreferences","\uE896",L("Import settings…","Импорт настроек…"),ImportPreferences);
+        transfer.Children.Add(Caption(L("JSON includes favorites, list order and window positions.",
+            "В JSON сохраняются избранное, порядок списков и положение окон."),true));
+
+        var reset=Group(ResetCommands,L("Reset settings","Сброс настроек"));
+        Command(reset,"RestoreDefaults","\uE7A7",L("Restore defaults…","Настройки по умолчанию…"),()=>RestoreDefaults(false));
+        Command(reset,"FullReset","\uE74D",L("Full reset…","Полный сброс…"),()=>RestoreDefaults(true));
+        reset.Children.Add(Caption(L("Only a full reset also clears favorites, hidden apps, order and startup. Both actions require confirmation.",
+            "Полный сброс также очищает избранное, скрытые приложения и порядок списков, отключает автозапуск. Оба действия требуют подтверждения."),true));
+
+        var box=Group(DiagnosticOptions,Loc.Instance.LogTitle);
         Switch(box,L("Save errors on this PC","Сохранять ошибки на этом компьютере"),
             _settings.LogErrors,v=>_settings.LogErrors=v);
         Switch(box,L("Include recent actions","Добавлять последние действия"),
@@ -36,7 +53,7 @@ public partial class MainWindow
         box.Children.Add(Caption(L("Off by default. Up to 5 MiB locally. No media titles, URLs or file paths. Turning logging off keeps existing entries.",
             "По умолчанию выключено. До 5 МиБ на компьютере. Без названий медиа, ссылок и путей к файлам. После отключения старые записи сохраняются."),true));
         if(log.PreviousExit)box.Children.Add(Caption(L("The previous session ended unexpectedly.","Предыдущий сеанс завершился некорректно.")));
-        Command(box,L("View error log","Открыть журнал ошибок"),ShowErrorLog);
+        Command(box,"ViewLog","\uE9F9",L("View error log","Открыть журнал ошибок"),ShowErrorLog);
     }
 
     private void RestoreDefaults(bool all)
@@ -52,39 +69,60 @@ public partial class MainWindow
             MessageBox.Show(L("Could not disable startup. Reset cancelled.","Не удалось отключить автозапуск. Сброс отменён."),"AudioSwitch");
             return;
         }
+        ApplyPreferences(null,all);
+        SettingsStore.Save(_settings);
+    }
+
+    private bool _applyingProfile;
+    private void ApplyPreferences(AppSettings? profile,bool all=false)
+    {
         _logWindow?.Close();
         _trayFlyout?.HideFlyout();
-        _isUpdatingUi=true;
+        _isUpdatingUi=_applyingProfile=true;
         try
         {
             if(_miniActive){_settings.MiniPlayer=false;SetMiniMode(false);}
             WindowState=WindowState.Normal;
-            _settings.Reset(all);
+            if(profile==null)_settings.Reset(all);
+            else _settings.CopyFrom(profile);
+            bool mini=_settings.MiniPlayer;
+            _settings.MiniPlayer=false;
             ++_placementVersion;
             _restoreQueued=false;
             _lastWideDisplay=null;
             _manualHeightOverride=_externalPlacement=false;
             Loc.Instance.SetLanguage(_settings.Language);
+            ThemeManager.SetDecorations(_settings);
             ThemeManager.SetTheme(_settings.Theme);
             ApplyLock();
             ApplyTabSelection(_settings.LastTab);
             ApplyUiScale(_settings.UiScale,IsVisible);
+            _settings.MiniPlayer=mini;
             SyncSettingsControls();
+            RefreshJumpList();
             RefreshStaticIcon();
             UpdateTrayVisuals();
-            Topmost=false;
+            Topmost=_settings.AlwaysOnTop;
         }
-        finally{_isUpdatingUi=false;}
+        finally{_isUpdatingUi=_applyingProfile=false;}
         if(IsLoaded && IsVisible)
         {
             RefreshCurrentView();
-            ResetSize();
-            var area=GetCurrentMonitorWorkAreaDip();
-            Left=area.Left+Math.Max(0,(area.Width-Width)/2);
-            Top=area.Top+Math.Max(0,(area.Height-Height)/2);
+            if(profile==null)
+            {
+                ResetSize();
+                var area=GetCurrentMonitorWorkAreaDip();
+                Left=area.Left+Math.Max(0,(area.Width-Width)/2);
+                Top=area.Top+Math.Max(0,(area.Height-Height)/2);
+            }
+            else
+            {
+                ApplyDisplayScale(ModeDisplay());
+                RestoreSize();
+                RestoreModePosition();
+            }
         }
         UpdateMainTimers();
-        SettingsStore.Save(_settings);
     }
 
     private void ShowErrorLog()
@@ -93,7 +131,7 @@ public partial class MainWindow
         if(_logWindow!=null){_logWindow.WindowState=WindowState.Normal;_logWindow.Activate();return;}
         var log=Diagnostics.Log;
         var root=new DockPanel{Margin=new Thickness(12)};
-        var window=new Window{Title="AudioSwitch · "+Loc.Instance.DiagnosticsTitle,Width=730,Height=490,
+        var window=new Window{Title="AudioSwitch · "+Loc.Instance.LogTitle,Width=730,Height=490,
             MinWidth=400,MinHeight=310,Content=root,WindowStartupLocation=WindowStartupLocation.CenterScreen,Icon=Icon};
         _logWindow=window;
         window.Closed+=(_,_)=>_logWindow=null;

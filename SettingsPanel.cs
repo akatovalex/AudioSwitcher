@@ -63,7 +63,11 @@ public partial class MainWindow
         else
         {
             ApplyNewSettings();
-            if(sender==ReduceLoadCheck) BuildOptionPages();
+            if(sender==ReduceLoadCheck)
+            {
+                ThemeManager.SetDecorations(_settings);
+                BuildOptionPages();
+            }
             UpdateMainTimers();
             if (!_settings.NeedPeaks) _audioManager?.ReleaseMeterCache();
             if (IsVisible && WindowState!=WindowState.Minimized) RefreshCurrentView();
@@ -79,7 +83,7 @@ public partial class MainWindow
         {
             var unified=_settings.UnifiedScale;
             ScaleTitle.SetBinding(TextBlock.TextProperty,new Binding(unified ? "ScaleLabel" : "MainScale"){Source=Loc.Instance});
-            TrayScaleTitle.Opacity=MiniScaleTitle.Opacity=TrayScaleSlider.Opacity=MiniScaleSlider.Opacity=unified ? .55 : 1;
+            UpdateScaleScope();
             SyncValue(ScaleSlider,ScaleResetBtn,SurfaceMode.Main);
             SyncValue(TrayScaleSlider,TrayScaleResetBtn,SurfaceMode.Tray);
             SyncValue(MiniScaleSlider,MiniScaleResetBtn,SurfaceMode.Mini);

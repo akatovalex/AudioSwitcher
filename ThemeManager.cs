@@ -9,20 +9,24 @@ public static class ThemeManager
 {
     private static string _requestedMode = "Auto";
     private static bool _subscribed;
-    private static DecorationMode _trees, _lights;
+    private static DecorationMode _trees, _lights, _snow = DecorationMode.Off, _extra, _ornaments;
+    private static DecorationMode _garlandMotion = DecorationMode.Auto, _backgroundSnow = DecorationMode.Auto;
+    private static bool _motionPaused;
     private static System.Windows.Threading.DispatcherTimer? _decorationTimer;
 
-    public static bool DecorationEnabled(DecorationMode mode, DateTime date) => mode switch
-    {
-        DecorationMode.On => true,
-        DecorationMode.Off => false,
-        _ => (date.Month == 12 && date.Day >= 15) || (date.Month == 1 && date.Day <= 15)
-    };
+    public static bool DecorationEnabled(DecorationMode mode, DateTime date) => SeasonalPolicy.Enabled(mode,date);
 
-    public static void SetDecorations(DecorationMode trees, DecorationMode lights)
+    internal static void SetDecorations(AppSettings s) =>
+        SetDecorations(s.HolidayTrees,s.HolidayLights,s.HolidaySnow,s.ExtraLights,s.OrnamentThumbs,
+            s.GarlandMotion,s.BackgroundSnow,HolidayMotionPolicy.Paused(s));
+
+    public static void SetDecorations(DecorationMode trees,DecorationMode lights,
+        DecorationMode snow=DecorationMode.Off,DecorationMode extra=DecorationMode.Auto,
+        DecorationMode ornaments=DecorationMode.Auto,DecorationMode garlandMotion=DecorationMode.Auto,
+        DecorationMode backgroundSnow=DecorationMode.Auto,bool pauseMotion=false)
     {
-        _trees = trees;
-        _lights = lights;
+        (_garlandMotion,_backgroundSnow,_motionPaused)=(garlandMotion,backgroundSnow,pauseMotion);
+        (_trees,_lights,_snow,_extra,_ornaments)=(trees,lights,snow,extra,ornaments);
         RefreshDecorations();
     }
 
@@ -30,12 +34,29 @@ public static class ThemeManager
     {
         var resources = Application.Current.Resources;
         var now = DateTime.Now;
-        void Set(string key, bool value)
+        void Set(string key, object value)
         {
             if (!Equals(resources[key], value)) resources[key] = value;
         }
+        // Use the local calendar even when a theme or decoration has been selected manually.
+        Set("AutoSeekBrush",resources[TimelinePalette.Resolve(TimelineColor.Auto,now)]);
         Set("HolidayTreesEnabled", DecorationEnabled(_trees, now));
-        Set("HolidayLightsEnabled", DecorationEnabled(_lights, now));
+        bool upper=DecorationEnabled(_lights,now), lower=DecorationEnabled(_extra,now);
+        Set("HolidayLightsEnabled",upper);
+        bool visible=!SystemParameters.HighContrast;
+        bool balls=visible && DecorationEnabled(_ornaments,now);
+        Set("HolidayTreeVisibility",visible && DecorationEnabled(_trees,now)?Visibility.Visible:Visibility.Collapsed);
+        Set("HolidaySnowEnabled",DecorationEnabled(_snow,now));
+        Set("ExtraLightsEnabled",lower);
+        var motion=HolidayMotionPolicy.Resolve(_garlandMotion,_backgroundSnow,now,upper,lower,
+            _motionPaused,SystemParameters.HighContrast,SystemParameters.ClientAreaAnimation);
+        Set("GarlandMotionEnabled",motion.Lights);
+        Set("BackgroundSnowEnabled",motion.Snow);
+        Set("BackgroundSnowVisibility",HolidayMotionPolicy.ShowSnow(_backgroundSnow,now,SystemParameters.HighContrast)
+            ? Visibility.Visible : Visibility.Collapsed);
+        Set("HolidayTrimVisibility",visible?Visibility.Visible:Visibility.Collapsed);
+        Set("OrnamentVisibility",balls?Visibility.Visible:Visibility.Collapsed);
+        Set("PlainThumbVisibility",balls?Visibility.Collapsed:Visibility.Visible);
     }
 
     public static event Action? ThemeChanged;
@@ -54,6 +75,7 @@ public static class ThemeManager
         if (!_subscribed)
         {
             SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+            SystemParameters.StaticPropertyChanged += OnMotionPreferenceChanged;
             _subscribed = true;
         }
     }
@@ -77,15 +99,22 @@ public static class ThemeManager
         if (_subscribed)
         {
             SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+            SystemParameters.StaticPropertyChanged -= OnMotionPreferenceChanged;
             _subscribed = false;
         }
     }
 
-    public static string NormalizeMode(string? mode) =>
-        mode is "Auto" or "Dynamic" or "Dark" or "Light" or "ViceCity" or "NewYear" ? mode : "Auto";
+    public static string NormalizeMode(string? mode) => SettingsStore.NormalizeMode(mode);
 
     public static Brush GetBrush(string key) =>
         Application.Current.Resources[key] as Brush ?? Brushes.Transparent;
+
+    private static void OnMotionPreferenceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation)
+            or null or "")
+            Application.Current?.Dispatcher.BeginInvoke(new Action(() => { if (_subscribed) RefreshDecorations(); }));
+    }
 
     private static void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {

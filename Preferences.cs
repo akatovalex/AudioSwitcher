@@ -181,7 +181,8 @@ public enum WindowSizing { Free, Content, Custom }
 public sealed class GlassOptions
 {
     public bool Enabled { get; set; }
-    private int _opacity=70, _blur=30, _controls=90;
+    public bool Constant {get;set;}
+    private int _opacity=90, _blur=30, _controls=90;
     public int Controls {get=>_controls;set=>_controls=Math.Clamp(value,55,100);}
     public int Opacity { get=>_opacity; set=>_opacity=Math.Clamp(value,25,100); }
     public int Blur { get=>_blur; set=>_blur=Math.Clamp(value,0,100); }
@@ -210,7 +211,12 @@ public sealed partial class AppSettings
     public TabView TrayTabs { get; set; }
     public bool LimitGrowth { get; set; }
     public bool GeometryLocked { get; set; }
-    public WindowSizing Sizing { get; set; }
+    private WindowSizing? _legacySizing;
+    public WindowSizing Sizing
+    {
+        get=>_legacySizing??(LimitGrowth?WindowSizing.Free:WindowSizing.Content);
+        set=>_legacySizing=value;
+    }
     public ContentDock Alignment { get; set; }
     public double SavedWidth { get; set; }
     public double SavedHeight { get; set; }
@@ -234,7 +240,7 @@ public sealed partial class AppSettings
         MainGlass??=new(); MiniGlass??=new(); TrayGlass??=new();
         if(!Enum.IsDefined(EmptyHeight)) EmptyHeight=default;
         if(!Enum.IsDefined(Alignment)) Alignment=default;
-        if(!Enum.IsDefined(Sizing)) Sizing=default;
+        if(!Enum.IsDefined(Sizing)) Sizing=WindowSizing.Content;
         if(!Enum.IsDefined(MainTabs)) MainTabs=default;
         if(!Enum.IsDefined(TrayTabs)) TrayTabs=default;
         if(!Enum.IsDefined(MainPercent)) MainPercent=default;
@@ -242,7 +248,9 @@ public sealed partial class AppSettings
         MiniPercent=Enum.IsDefined(MiniPercent) ? MiniPercent : default;
         DesktopFrame.Normalize(); PlayerFrame.Normalize();
         NormalizePlayers();
-        if(!Enum.IsDefined(SeekColor))SeekColor=default;
+        NormalizeDecorations();
+        if(!Enum.IsDefined(SeekColor))SeekColor=TimelineColor.Auto;
+        if(!Enum.IsDefined(LoudnessButton))LoudnessButton=LoudnessPosition.Right;
         Language=Language?.ToUpperInvariant() switch {"EN"=>"EN","RU"=>"RU",_=>"Auto"};
     }
     internal static string ResolveLanguage(string? preference,string system)

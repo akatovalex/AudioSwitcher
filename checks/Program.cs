@@ -111,7 +111,10 @@ Check(Find(strip,"TransportKeys").Elements().Where(el=>el.Attribute("Tag")!=null
 Check((int)Find(strip,"Artwork").Attribute("Width")! <= 52 && (int)Find(strip,"Artwork").Attribute("Height")! <= 52,"Compact artwork");
 Check(mainCode.Contains("MiddleClick += OnTrayMiddleClick") && mainCode.Contains("MiddleClick -= OnTrayMiddleClick") && File.ReadAllText("TrayCommands.cs").Contains("MouseButton.Middle"),"Middle mouse wiring");
 Check(mainCode.Contains("private void OnLanguageChanged()\n    {\n        if (_isExplicitExit) return;\n        RefreshJumpList();"), "Jump List follows language changes");
-Check(mainCode.Contains("if (_isExplicitExit) return;\n\n        if (_settings.MinimizeToTrayOnClose)"), "Explicit closing does not repeat settings save");
+Check(mainCode.Contains("if (_isExplicitExit || _sessionEnding) return;\n\n        if (_settings.MinimizeToTrayOnClose)") &&
+    mainCode.Contains("_settings.LastWindowVisible=false;") && mainCode.Contains("RememberWindowVisibility(true)") &&
+    File.ReadAllText("App.xaml.cs").Contains("_mainWindow?.SaveSession(ending:true)"),
+    "Session end and explicit exit bypass close-to-tray, opening and hiding save their own state");
 var trayHostCode = File.ReadAllText("TrayIconHost.cs");
 Check(trayHostCode.Contains("_iconRegistered = Shell_NotifyIcon(NIM_ADD, ref data)") && trayHostCode.Contains("!Shell_NotifyIcon(NIM_MODIFY, ref data)"), "Tray registration failure tracked");
 Check(trayHostCode.Contains("!tipChanged && !iconChanged && _iconRegistered") && trayHostCode.Contains("_lastRegistrationAttempt >= 1000"), "Tray retry throttled even for unchanged state");
@@ -285,17 +288,17 @@ foreach (bool percent in new[]{false,true})
 }
 Check(AppSettings.ResolveLanguage(null,"ru")=="RU" && AppSettings.ResolveLanguage(null,"it")=="EN" &&
     AppSettings.ResolveLanguage("RU","en")=="RU" && AppSettings.ResolveLanguage("EN","ru")=="EN","Locale fallback");
-Check(fresh.CoverSize==60 && !fresh.GeometryLocked && !fresh.FollowContent && !fresh.CapSize &&
+Check(fresh.CoverSize==60 && !fresh.GeometryLocked && fresh.FollowContent && fresh.CapSize &&
     fresh.MainTabs==TabView.Both && fresh.TrayTabs==TabView.Both && fresh.Alignment==ContentDock.Auto &&
-    fresh.EmptyHeight==EmptyPlayer.Auto,"1.3.2 defaults");
+    fresh.EmptyHeight==EmptyPlayer.Auto,"Content fit on new profiles");
 var bad=JsonSerializer.Deserialize<AppSettings>("""{"MainGlass":null,"MiniGlass":{"Opacity":-1,"Blur":200},"CoverSize":950,"MainPercent":61,"Sizing":82}""")!;
 bad.NormalizeView();
-Check(bad.MainGlass.Opacity==70 && bad.MiniGlass.Opacity==25 && bad.MiniGlass.Blur==100 &&
-    bad.CoverSize==72 && bad.MainPercent==PercentMode.Above && !bad.FollowContent,"Bound invalid options");
+Check(bad.MainGlass.Opacity==90 && bad.MiniGlass.Opacity==25 && bad.MiniGlass.Blur==100 &&
+    bad.CoverSize==72 && bad.MainPercent==PercentMode.Above && bad.FollowContent,"Bound invalid options");
 foreach(var mode in Enum.GetValues<SurfaceMode>())
 {
     var g=fresh.Glass(mode);
-    Check(!g.Enabled && g.Opacity==70 && g.Blur==30 && fresh.Percent(mode)==PercentMode.Above,"Surface defaults");
+    Check(!g.Enabled && g.Opacity==90 && !g.Constant && g.Controls==90 && g.Blur==30 && fresh.Percent(mode)==PercentMode.Above,"Surface defaults");
 }
 foreach(var modeA in Enum.GetValues<PercentMode>())
 foreach(var modeB in Enum.GetValues<PercentMode>())
@@ -558,7 +561,7 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
 {
     var pref=new AppSettings();
     Check(pref.UiScale==1.2 && !pref.LogErrors && !pref.DetailedDiagnostics && pref.AllowSeekRepeat &&
-        !pref.DesktopFrame.Stretch && !pref.PlayerFrame.Stretch && pref.SeekColor==TimelineColor.Neutral,
+        !pref.DesktopFrame.Stretch && !pref.PlayerFrame.Stretch && pref.SeekColor==TimelineColor.Auto,
         "New installations use conservative media defaults");
     var oldView=JsonSerializer.Deserialize<AppSettings>("""{"UiScale":1,"GeometryLocked":true,"LimitGrowth":true,"CoverSize":52}""")!;
     oldView.NormalizeView();
@@ -608,7 +611,7 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
     pref.DesktopFrame.Locked=true;
     pref.Reset(false);
     Check(pref.HiddenApps.Single()=="example" && pref.LaunchOnLogin==true && !pref.LogErrors &&
-        !pref.DesktopFrame.Locked && pref.TrayCover==40 && pref.UiScale==1.2,"Keep library on preferences reset");
+        !pref.DesktopFrame.Locked && pref.TrayCover==60 && pref.UiScale==1.2,"Keep library on preferences reset");
     pref.Reset(true);
     Check(pref.LaunchOnLogin==false && pref.HiddenApps.Count==0,"Full reset");
     int Pick(int current,int last,int pin,int started,int playing,int paused)=>PlaybackPolicy.Select(2,current,last,pin,started,i=>i==playing,i=>i==paused);
@@ -738,6 +741,8 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
                 "Every tree level is distinct with and without the microphone indicator");
     }
 }
+ReleaseChecks.Run(Check);
+MediaSession.CheckPresence(Check);
 MediaSession.CheckRepeat(Check);
 Console.WriteLine($"{total} checks passed");
 

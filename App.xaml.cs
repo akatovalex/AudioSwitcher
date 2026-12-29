@@ -49,7 +49,9 @@ public partial class App : Application
         }
         string? outputId = DeviceJumpList.Parse(e.Args);
         if (e.Args.Contains(DeviceJumpList.Switch) && outputId == null) { Shutdown(2); return; }
-        bool startInTray = outputId != null || e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
+        bool tray = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
+        bool restore = e.Args.Contains("--restore", StringComparer.OrdinalIgnoreCase);
+        bool requestWindow = e.Args.Contains("--show", StringComparer.OrdinalIgnoreCase);
 
         _instanceMutex = new Mutex(false, MutexName);
         bool acquired;
@@ -70,6 +72,14 @@ public partial class App : Application
                 _instanceMutex.Dispose();
                 _instanceMutex = null;
                 Shutdown(sent ? 0 : 1);
+                return;
+            }
+            // A second login task must not pull the existing instance to the foreground.
+            if ((tray || restore) && !requestWindow)
+            {
+                _instanceMutex.Dispose();
+                _instanceMutex = null;
+                Shutdown();
                 return;
             }
             bool activated = false;
@@ -101,7 +111,7 @@ public partial class App : Application
         StartupManager.Initialize(settings);
         Loc.Instance.SetLanguage(settings.Language);
         ThemeManager.Initialize(settings.Theme);
-        ThemeManager.SetDecorations(settings.HolidayTrees, settings.HolidayLights);
+        ThemeManager.SetDecorations(settings);
 
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         _stopListener = new ManualResetEventSlim(false);
@@ -121,7 +131,8 @@ public partial class App : Application
         }, _deviceListener.Token);
         if (outputId != null) _mainWindow.SelectJumpOutput(outputId);
 
-        if (!startInTray)
+        if (WindowStartup.Show(settings.LastWindowVisible,tray,restore,
+                tray && StartupManager.LegacyTrayLogin(),outputId!=null,requestWindow))
             _mainWindow.ShowMainWindow();
         else
             _mainWindow.ScheduleIdleMemoryTrim();
@@ -139,6 +150,12 @@ public partial class App : Application
 
             Dispatcher.BeginInvoke(() => _mainWindow?.ShowMainWindow());
         }
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        if (!e.Cancel) _mainWindow?.SaveSession(ending:true);
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -95,7 +95,32 @@ internal sealed partial class MediaSession
     internal MediaSession(){}
     private MediaSession(MediaSession owner,Session target){_parent=owner;_fixed=target;}
     private bool Interested(MixerPlayers r)=>_settings!=null && (r.InTray || !_mainSuspended) && _settings.PlayerVisible(r.Place);
-    private bool NeedViews=>_views.Count!=0 || _rows.Any(Interested);
+    private bool NeedViews=>_views.Count!=0 || _rows.Any(r=>Interested(r) ||
+        (_settings?.PrioritizePlayingApps==true && (r.InTray || !_mainSuspended)));
+    private readonly MixerOrder _order=new();
+    internal void ObserveAudio(AppSessionVm app,float peak)
+    {
+        if(_settings?.PrioritizePlayingApps==true)
+            _order.Audible(app.ProcessId,peak,app.IsEffectivelyMuted,Environment.TickCount64);
+    }
+    internal void SortApps(List<AppSessionSnapshot> apps,bool speakerBelow)
+    {
+        var now=Environment.TickCount64;
+        _order.Prune(now);
+        var sources=new Dictionary<string,TransportRank>(StringComparer.OrdinalIgnoreCase);
+        foreach(var (s,state) in _available)
+        {
+            if(!_knownTracks.Contains(s))continue;
+            var id=MediaIdentity.Key(Id(s));
+            if(id.Length==0)continue;
+            if(!sources.ContainsKey(id) || state==Status.Playing)
+                sources[id]=state==Status.Playing?TransportRank.Playing:TransportRank.Paused;
+        }
+        // OrderBy is stable. The saved user order remains the tie breaker.
+        var ranked=apps.OrderBy(a=>MixerOrder.Rank(speakerBelow,sources.GetValueOrDefault(a.AppKey),
+            _order.Audible(a.ProcessId,a.PeakLevel,a.IsMuted || a.VolumePercent==0,now))).ToArray();
+        for(int i=0;i<ranked.Length;i++)apps[i]=ranked[i];
+    }
     private bool Needed=>TrackLoop.NeedManager(NeedViews,_changingRepeat.Count,_loops.Count);
 
     internal void Register(MixerPlayers row,AppSettings settings)
@@ -151,15 +176,15 @@ internal sealed partial class MediaSession
         var targets=new Dictionary<MixerPlayers,List<MediaSession>>();
         var inUse=new HashSet<Session>();
         if(rows.Length>0)
-        foreach(var (session,status) in _available)
+        foreach(var session in _available.Keys)
         {
-            if(status is not (Status.Playing or Status.Paused))continue;
+            if(!_knownTracks.Contains(session))continue;
             string id=Id(session);
             // Duplicate audio processes cannot be correlated to browser tabs by PID.
             // Render each session once per surface and never use a global command here.
             foreach(var row in rows.Where(r=>Interested(r) && r.ApplicationRow is {} app &&
                 MediaIdentity.Matches(app.AppKey,id)).GroupBy(r=>r.InTray)
-                .Select(g=>g.OrderByDescending(r=>r.ApplicationRow!.IsPlayingAudio).ThenBy(r=>r.ApplicationRow!.ProcessId).First()))
+                .Select(g=>g.OrderByDescending(r=>_order.Recent(r.ApplicationRow!.ProcessId,Environment.TickCount64)).ThenBy(r=>r.ApplicationRow!.ProcessId).First()))
             {
                 if(!_channels.TryGetValue(session,out var channel))
                     _channels.Add(session,channel=new MediaSession(this,session));

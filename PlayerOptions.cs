@@ -3,6 +3,29 @@ namespace AudioSwitch;
 public enum PlayerPlace { Mixer, Audio, Mini, TrayMixer, TrayAudio, TrayMini, Apps, TrayApps }
 public enum PlayerWidthPreset { Compact, Medium, Tray }
 
+// A mini player has its own cover, seek and scale settings, but two independent layouts.
+internal static class PlayerCategories
+{
+    internal static IReadOnlyList<PlayerPlace> Places(SurfaceMode view) => view switch
+    {
+        SurfaceMode.Main => [PlayerPlace.Mixer, PlayerPlace.Audio, PlayerPlace.Apps],
+        SurfaceMode.Tray => [PlayerPlace.TrayMixer, PlayerPlace.TrayAudio, PlayerPlace.TrayApps],
+        SurfaceMode.Mini => [PlayerPlace.Mini, PlayerPlace.TrayMini],
+        _ => throw new ArgumentOutOfRangeException(nameof(view))
+    };
+
+    internal static (SurfaceMode Surface, int Index) Locate(PlayerPlace place)
+    {
+        foreach (var mode in Enum.GetValues<SurfaceMode>())
+        {
+            var group = Places(mode);
+            for (int i = 0; i < group.Count; i++)
+                if (group[i] == place) return (mode, i);
+        }
+        throw new ArgumentOutOfRangeException(nameof(place));
+    }
+}
+
 public sealed class PlayerLayout
 {
     public bool Hidden {get;set;}
@@ -14,19 +37,21 @@ public sealed partial class AppSettings
 {
     public Dictionary<PlayerPlace,PlayerLayout> PlayerLayouts {get;set;}=new();
     public bool LargeTransport {get;set;}
-    public bool HideProvider {get;set;}
+    public bool HideProvider {get;set;}=true;
     public bool MixerSelectors {get;set;}=true;
     public bool TraySelectors {get;set;}=true;
     public PlayerWidthPreset MiniWidthPreset {get;set;}
     internal double MiniInnerWidth=>MiniWidthPreset switch { PlayerWidthPreset.Tray=>350, PlayerWidthPreset.Medium=>300, _=>248 };
+    internal PlayerLayout PreviewLayout(PlayerPlace place) =>
+        PlayerLayouts.GetValueOrDefault(place) ?? new PlayerLayout
+        {
+            Above = place is not (PlayerPlace.Mini or PlayerPlace.TrayMini) || MiniTitleAbove
+        };
+
     internal PlayerLayout Layout(PlayerPlace place)
     {
-        if(!PlayerLayouts.TryGetValue(place,out var profile) || profile==null)
-        {
-            bool mini=place is PlayerPlace.Mini or PlayerPlace.TrayMini;
-            profile=new PlayerLayout { Above=!mini || MiniTitleAbove };
-            PlayerLayouts[place]=profile;
-        }
+        if (!PlayerLayouts.TryGetValue(place, out var profile) || profile == null)
+            PlayerLayouts[place] = profile = PreviewLayout(place);
         return profile;
     }
     internal bool PlayerVisible(PlayerPlace place)=>MediaCommands && !Layout(place).Hidden;

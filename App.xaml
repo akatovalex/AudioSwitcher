@@ -46,6 +46,7 @@
             <SolidColorBrush x:Key="MeterBarBrush" Color="#6610B981"/>
 
             <SolidColorBrush x:Key="ScarletSeekBrush" Color="#FF0033"/>
+            <SolidColorBrush x:Key="AutoSeekBrush" Color="#BDC3CB"/>
             <SolidColorBrush x:Key="SeekBrush" Color="#BDC3CB"/>
             <SolidColorBrush x:Key="CommsAccentBrush" Color="#38BDF8"/>
             <SolidColorBrush x:Key="CommsSoftBgBrush" Color="#122330"/>
@@ -83,6 +84,20 @@
             </Style>
 
             <!-- Вкладки в единой верхней панели -->
+            <Style x:Key="SettingsCard" TargetType="Border">
+                <Setter Property="CornerRadius" Value="9"/>
+                <Setter Property="Padding" Value="7,6,7,7"/>
+                <Setter Property="Margin" Value="0,0,0,7"/>
+                <Setter Property="Background" Value="{DynamicResource CardBgBrush}"/>
+            </Style>
+            <Style x:Key="SettingsHeading" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11.5"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
+                <Setter Property="Margin" Value="3,2,3,5"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+            </Style>
+
             <Style x:Key="TabPillStyle" TargetType="RadioButton">
                 <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
                 <Setter Property="FontSize" Value="12"/>
@@ -439,8 +454,40 @@
                 </Setter>
             </Style>
 
-            <!-- Кнопка Выравнивания громкости (эквалайзер) -->
+            <!-- Persistent card geometry with an optional transparent surface. -->
+            <Style x:Key="CurrentDeviceCard" TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource CardBgBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
+                <Style.Triggers>
+                    <Trigger Property="local:CardAppearance.FlatDevices" Value="True">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="MixerAppCard" TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource SubCardBgBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource SubCardBorderBrush}"/>
+                <Style.Triggers>
+                    <Trigger Property="local:CardAppearance.FlatApps" Value="True">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="HiddenMixerAppCard" TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource OfflineCardBgBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource OfflineCardBorderBrush}"/>
+                <Style.Triggers>
+                    <Trigger Property="local:CardAppearance.FlatApps" Value="True">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
             <Style x:Key="LoudnessBtnStyle" TargetType="Button">
+                <Setter Property="Visibility" Value="Collapsed"/>
                 <Setter Property="Width" Value="22"/>
                 <Setter Property="Height" Value="22"/>
                 <Setter Property="Tag" Value="ActionBtn"/>
@@ -473,6 +520,11 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding SupportsLoudnessEq}" Value="True">
+                        <Setter Property="Visibility" Value="{DynamicResource DeviceLoudnessVisibility}"/>
+                    </DataTrigger>
+                </Style.Triggers>
             </Style>
 
             <!-- Кнопка отключения активного устройства -->
@@ -654,11 +706,27 @@
                                         <Thumb Width="13" Height="13">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
-                                                    <Ellipse x:Name="ThumbDot"
+                                                    <Grid Background="Transparent">
+                                                        <Ellipse x:Name="ThumbDot" Visibility="{DynamicResource PlainThumbVisibility}"
                                                              Width="11" Height="11"
                                                              Fill="{DynamicResource SliderThumbFillBrush}"
                                                              Stroke="{DynamicResource SliderThumbStrokeBrush}"
                                                              StrokeThickness="1.5"/>
+                                                        <Grid Width="13" Height="13" Visibility="{DynamicResource OrnamentVisibility}" IsHitTestVisible="False">
+                                                            <Rectangle Width="4.5" Height="3" RadiusX=".7" RadiusY=".7" Fill="#FFE194" VerticalAlignment="Top"/>
+                                                            <Ellipse Margin=".7,1.7,.7,0" Stroke="#FFFFD4" StrokeThickness=".7">
+                                                                <Ellipse.Fill>
+                                                                    <RadialGradientBrush GradientOrigin=".25,.15" RadiusX=".76" RadiusY=".8">
+                                                                        <GradientStop Color="#FFB1A5" Offset="0"/>
+                                                                        <GradientStop Color="#F13550" Offset=".46"/>
+                                                                        <GradientStop Color="#820F39" Offset="1"/>
+                                                                    </RadialGradientBrush>
+                                                                </Ellipse.Fill>
+                                                            </Ellipse>
+                                                            <Path Data="M1.5,6.5 Q6.5,10 11.5,6.5 M2,8 Q6.5,11.6 11,8" Stroke="#FFDD78" StrokeThickness=".8"/>
+                                                            <Ellipse Margin="3,3,0,0" Width="2.8" Height="1.9" VerticalAlignment="Top" HorizontalAlignment="Left" Fill="#EFFFFFFF"/>
+                                                        </Grid>
+                                                    </Grid>
                                                     <ControlTemplate.Triggers>
                                                         <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Slider}}" Value="Timeline">
                                                             <Setter TargetName="ThumbDot" Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"/>

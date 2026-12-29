@@ -3,7 +3,7 @@ using Session=Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
 using Status=Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 using RepeatMode=Windows.Media.MediaPlaybackAutoRepeatMode;
 
-// Portable test doubles for the external interfaces used by SessionRepeat.cs.
+// Portable test doubles for the external session interfaces used by the repeat and presence logic.
 // The release app and WPF harness do not compile this file.
 namespace System.Windows.Threading
 {
@@ -25,7 +25,7 @@ namespace Windows.Media
 }
 namespace Windows.Media.Control
 {
-    internal enum GlobalSystemMediaTransportControlsSessionPlaybackStatus { Paused,Playing,Stopped,Closed }
+    internal enum GlobalSystemMediaTransportControlsSessionPlaybackStatus { Paused,Playing,Stopped,Closed,Opened,Changing }
     internal sealed class MediaPropertiesChangedEventArgs {}
     internal sealed class GlobalSystemMediaTransportControlsSession
     {
@@ -84,6 +84,36 @@ namespace AudioSwitch
         private SeekRange? Timeline()=>ReadTimeline(_session);
         private static SeekRange? ReadTimeline(Session? s)=>s?.CanSeek==true?
             new SeekRange(0,1_000_000_000,0,1_000_000_000,s.Position):null;
+
+        internal static void CheckPresence(Action<bool,string> check)
+        {
+            var hub=new MediaSession();
+            var first=new Session();
+            var second=new Session();
+            hub._available[first]=hub._available[second]=Status.Stopped;
+            check(!hub.ObserveTrack(first,Status.Stopped,"Old title"),"Do not revive an unseen stopped player");
+            check(hub.ObserveTrack(first,Status.Playing,"Song","Artist",true),"Register the exact playing source");
+            foreach(var state in new Status?[]{Status.Paused,Status.Stopped,Status.Opened,Status.Changing,null})
+            {
+                hub._available[first]=state;
+                check(hub.ObserveTrack(first,state),"Retain an open track through "+state);
+                check(KeepIdleMetadata(state,"","","Song","Artist",true),"Keep last good metadata while idle");
+                check(!KeepIdleMetadata(state,"Different track","","Song","Artist",true),"Accept new track metadata");
+                check(!hub.ObserveTrack(second,Status.Stopped,"Stale"),"A different idle tab does not inherit playback");
+            }
+            for (int i=0;i<7200;i++)hub.ObserveTrack(first,Status.Stopped);
+            check(hub._knownTracks.Count==1,"An idle session has bounded lifetime storage without a timeout");
+            check(!hub.ObserveTrack(first,Status.Closed,"old","artist",true) && hub._knownTracks.Count==0,
+                "A closed session immediately drops its track");
+            hub.ObserveTrack(second,Status.Paused,"Track");
+            hub._available.Remove(second);
+            check(!hub.ObserveTrack(second,Status.Playing,"Late update") && hub._knownTracks.Count==0,
+                "A late event cannot revive a missing session");
+            check(PlaybackPolicy.Select(2,0,1,-1,-1,i=>false,i=>i==0,i=>i==1)==1,
+                "An idle browser keeps its own controls beside another paused source");
+            check(PlaybackPolicy.Select(2,0,1,-1,0,i=>i==0,i=>false,i=>i==1)==0,
+                "A newly playing source still wins over idle");
+        }
 
         internal static void CheckRepeat(Action<bool,string> check)
         {

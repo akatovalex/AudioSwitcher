@@ -69,7 +69,7 @@ internal static class DeviceJumpList
         }
     }
 
-    internal static void Apply(IEnumerable<AudioDeviceInfo> devices)
+    internal static void Apply(IEnumerable<AudioDeviceInfo> devices,bool hideProvider=false)
     {
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe) || Path.GetFileName(exe).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)) return;
@@ -79,7 +79,7 @@ internal static class DeviceJumpList
             foreach (var device in devices.Where(d => d.IsActive && AudioManager.IsValidEndpointId(d.Id)).Take(20))
             {
                 if (device.Id.Contains('"') || device.Id.Contains('\\')) continue;
-                list.JumpItems.Add(new JumpTask { Title = device.Title, Description = device.Subtitle,
+                list.JumpItems.Add(new JumpTask { Title = device.Title, Description = hideProvider?"":device.Subtitle,
                     ApplicationPath = exe, Arguments = Switch + " \"" + device.Id + "\"",
                     IconResourcePath = exe, IconResourceIndex = 0,
                     CustomCategory = Loc.Instance.IsEnglish ? "Audio outputs" : "Устройства вывода" });

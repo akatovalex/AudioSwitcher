@@ -69,6 +69,7 @@ internal static class Smoke
             if (contentGrid.ActualWidth > contentGrid.MaxWidth + 1)
                 throw new InvalidOperationException("Wide window stretches compact content.");
             if (main.CanDragFrom(main.MasterSlider) || main.CanDragFrom(main.PinButton) ||
+                main.CanDragFrom(main.MasterMuteBtn) || main.CanDragFrom(main.MasterMuteIcon) ||
                 main.CanDragFrom(main.MiniToggle) || main.CanDragFrom(main.MediaButtons.Toggle) ||
                 !main.CanDragFrom(main.AudioBody) || !main.CanDragFrom(main.MasterDeviceName))
                 throw new InvalidOperationException("Window drag target classification failed.");
@@ -79,12 +80,131 @@ internal static class Smoke
             CheckTabSizing(main, flyout);
             CheckMiniAndMedia(main);
             CheckTransportLayout();
+            CheckLoudnessPositions();
+            CheckSettingsCategories(main);
             CheckPlayerProfiles();
             CheckEmbeddedPlayers(main, flyout);
+            CheckCardBackgrounds();
             if (args is ["--screenshots", var path]) Screenshots.Write(path);
             Console.WriteLine("WPF windows, settings, icons and scale template loaded.");
         }
         finally { ThemeManager.Shutdown(); }
+    }
+
+    private static void CheckSettingsCategories(MainWindow existing)
+    {
+        if (existing.ScaleScope.Visibility!=Visibility.Collapsed ||
+            existing.ScaleMainBlock.Visibility!=Visibility.Visible ||
+            existing.ScaleMiniBlock.Visibility!=Visibility.Collapsed ||
+            existing.ScaleTrayBlock.Visibility!=Visibility.Collapsed)
+            throw new InvalidOperationException("Shared scaling must show exactly one slider.");
+
+        var settings=new AppSettings { UnifiedScale=false, MainCover=47, TrayCover=59, CoverSize=71 };
+        foreach(var place in Enum.GetValues<PlayerPlace>())
+        {
+            var layout=settings.Layout(place);
+            layout.Hidden=((int)place&1)!=0;
+            layout.Above=((int)place&2)!=0;
+            layout.OneLine=((int)place&4)!=0;
+        }
+        var window=new MainWindow(settings);
+        static RadioButton[] Choices(StackPanel host) =>
+            ((UniformGrid)((Border)host.Children[0]).Child).Children.Cast<RadioButton>().ToArray();
+        static string State(AppSettings model) => System.Text.Json.JsonSerializer.Serialize(model);
+        var old=State(settings);
+        var selectors=new[]{window.ScaleScope,window.WindowScope,window.AeroScope,window.PlayerScope};
+        var scales=new[]{window.ScaleMainBlock,window.ScaleTrayBlock,window.ScaleMiniBlock};
+        foreach(var selector in selectors)
+        foreach(var view in new[]{SurfaceMode.Tray,SurfaceMode.Mini,SurfaceMode.Main})
+        {
+            Choices(selector)[(int)view].IsChecked=true;
+            foreach(var host in selectors)
+            {
+                var buttons=Choices(host);
+                if(buttons.Length!=3 || buttons.Count(b=>b.IsChecked==true)!=1 || buttons[(int)view].IsChecked!=true)
+                    throw new InvalidOperationException("Settings view mismatch in "+host.Name);
+            }
+            if(scales.Count(p=>p.Visibility==Visibility.Visible)!=1 || scales[(int)view].Visibility!=Visibility.Visible ||
+                (window.MiniCard.Visibility==Visibility.Visible)!=(view==SurfaceMode.Mini) ||
+                window.SurfaceOptions.Children.OfType<VolumeSlider>().Single().Value!=settings.Cover(view) ||
+                window.AeroOptions.Children.OfType<VolumeSlider>().Count()!=2)
+                throw new InvalidOperationException("Unexpected settings in "+view);
+            var places=PlayerCategories.Places(view);
+            var slots=Choices(window.PlaceScope);
+            if (slots.Length!=places.Count) throw new InvalidOperationException("Wrong player layout choices.");
+            for(int i=0;i<slots.Length;i++)
+            {
+                slots[i].IsChecked=true;
+                var layout=settings.Layout(places[i]);
+                var switches=window.PlayerLayoutsPanel.Children.OfType<CheckBox>().Select(x=>x.IsChecked==true);
+                if(!switches.SequenceEqual(new[]{layout.Hidden,layout.Above,layout.OneLine}))
+                    throw new InvalidOperationException("Incorrect layout for "+places[i]);
+            }
+        }
+        if(old!=State(settings)) throw new InvalidOperationException("Browsing settings changed the profile.");
+        string[] Actions(StackPanel host) => ((StackPanel)((Border)host.Children[0]).Child)
+            .Children.OfType<Button>().Select(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)).ToArray();
+        if(!Actions(window.ProfileCommands).SequenceEqual(new[]{"ExportPreferences","ImportPreferences"}) ||
+            !Actions(window.DiagnosticOptions).SequenceEqual(new[]{"ViewLog"}) ||
+            !Actions(window.ResetCommands).SequenceEqual(new[]{"RestoreDefaults","FullReset"}) ||
+            !window.AppVersionText.Text.Contains(typeof(MainWindow).Assembly.GetName().Version!.ToString(3)))
+            throw new InvalidOperationException("Missing service action or version.");
+        Console.WriteLine("Settings navigation and eight player layouts verified.");
+    }
+
+    private static void CheckCardBackgrounds()
+    {
+        var settings=new AppSettings { UiScale=1 };
+        var window=new MainWindow(settings);
+        var tray=new TrayFlyoutWindow(window);
+        static void Check(Border card,bool flat,string name)
+        {
+            if (card.Background is not System.Windows.Media.SolidColorBrush fill ||
+                card.BorderBrush is not System.Windows.Media.SolidColorBrush border ||
+                (fill.Color.A==0)!=flat || (border.Color.A==0)!=flat || card.BorderThickness!=new Thickness(1))
+                throw new InvalidOperationException("Unexpected card brushes or border thickness for "+name);
+        }
+        foreach (bool flat in new[]{true,false,true})
+        {
+            settings.HideDeviceCards=flat;
+            settings.HideAppCards=!flat;
+            window.ApplyNewSettings();
+            tray.ApplyMediaSettings();
+            foreach(var card in new[]{window.MasterCard,window.MainMicCard,tray.TrayMasterCard,tray.TrayMicCard})
+            {
+                Check(card,flat,card.Name);
+                CardAppearance.Highlight(card,true,"AccentSoftBorderBrush");
+                CardAppearance.Highlight(card,false,"AccentSoftBorderBrush");
+                Check(card,flat,card.Name);
+            }
+            if (CardAppearance.GetFlatApps(window)==flat || CardAppearance.GetFlatApps(tray)==flat)
+                throw new InvalidOperationException("App preferences are not shared between window and tray.");
+        }
+        foreach (var (owner,key) in new (Window,string)[]{(window,"VisibleAppTemplate"),(window,"HiddenAppTemplate"),
+            (tray,"TrayVisibleAppTemplate"),(tray,"TrayHiddenAppTemplate")})
+        {
+            var card=(Border)((DataTemplate)owner.Resources[key]).LoadContent();
+            var parent=new Border { Child=card };
+            parent.Measure(new Size(320,double.PositiveInfinity));
+            var size=parent.DesiredSize;
+            foreach(bool flat in new[]{false,true,false})
+            {
+                CardAppearance.SetFlatApps(parent,flat);
+                parent.Measure(new Size(320,double.PositiveInfinity));
+                Check(card,flat,key);
+                if (parent.DesiredSize!=size)throw new InvalidOperationException("Card paint changed the layout of "+key);
+            }
+        }
+        settings.HideDeviceCards=false;
+        settings.MiniPlayer=true;
+        window.ApplyNewSettings();
+        if (window.MasterCard.Background is not System.Windows.Media.SolidColorBrush { Color.A:0 } ||
+            window.MasterCard.BorderThickness!=new Thickness(0))
+            throw new InvalidOperationException("Mini lost its original transparent surface.");
+        settings.MiniPlayer=false;
+        window.ApplyNewSettings();
+        Check(window.MasterCard,false,"window after mini");
+        Console.WriteLine("Shared card styling, geometry and activity reset verified.");
     }
 
     private static void CheckEmbeddedPlayers(MainWindow main, TrayFlyoutWindow tray)
@@ -149,9 +269,120 @@ internal static class Smoke
         ThemeManager.SetDecorations(DecorationMode.Off,DecorationMode.On);
         if (!Equals(Application.Current.Resources["HolidayTreesEnabled"],false) || !Equals(Application.Current.Resources["HolidayLightsEnabled"],true))
             throw new InvalidOperationException("Decoration modes are not independent.");
+        settings.HolidayTrees=DecorationMode.On;
+        settings.HolidaySnow=DecorationMode.Off;
+        settings.ExtraLights=DecorationMode.On;
+        settings.OrnamentThumbs=DecorationMode.Off;
+        ThemeManager.SetDecorations(settings);
+        var resources=Application.Current.Resources;
+        if(!Equals(resources["HolidaySnowEnabled"],false) || !Equals(resources["ExtraLightsEnabled"],true))
+            throw new InvalidOperationException("Snow and extra strand are coupled.");
+        if(!SystemParameters.HighContrast && (!Equals(resources["HolidayTreeVisibility"],Visibility.Visible) ||
+            !Equals(resources["PlainThumbVisibility"],Visibility.Visible) || !Equals(resources["OrnamentVisibility"],Visibility.Collapsed)))
+            throw new InvalidOperationException("Seasonal controls do not follow the profile.");
+        settings.HolidaySnow=DecorationMode.On;
+        settings.OrnamentThumbs=DecorationMode.On;
+        ThemeManager.SetDecorations(settings);
+        if(!SystemParameters.HighContrast && (!Equals(resources["OrnamentVisibility"],Visibility.Visible) ||
+            !Equals(resources["HolidaySnowEnabled"],true)))throw new InvalidOperationException("Ornament or snow did not activate.");
+        settings.GarlandMotion=settings.BackgroundSnow=DecorationMode.On;
+        settings.HolidaySnow=DecorationMode.Off;
+        settings.HolidayLights=DecorationMode.Off;
+        settings.ExtraLights=DecorationMode.On;
+        settings.ReduceLoad=false;
+        ThemeManager.SetDecorations(settings);
+        bool allowed=SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+        if(!Equals(resources["GarlandMotionEnabled"],allowed) || !Equals(resources["BackgroundSnowEnabled"],allowed)
+            || main.FestiveTrim.Running || main.FallingSnow.Running || tray.FestiveTrim.Running || tray.FallingSnow.Running)
+            throw new InvalidOperationException("Hidden visuals must not start motion.");
+        settings.PauseHolidayMotion=true;
+        ThemeManager.SetDecorations(settings);
+        if(!Equals(resources["GarlandMotionEnabled"],false) || !Equals(resources["BackgroundSnowEnabled"],false) ||
+            !Equals(resources["BackgroundSnowVisibility"],SystemParameters.HighContrast ? Visibility.Collapsed : Visibility.Visible)
+            || settings.ReduceLoad || settings.GarlandMotion!=DecorationMode.On || settings.BackgroundSnow!=DecorationMode.On)
+            throw new InvalidOperationException("Manual pause changed other preferences or removed the decorations.");
+        settings.PauseHolidayMotion=false;
+        ThemeManager.SetDecorations(settings);
+        if(!Equals(resources["GarlandMotionEnabled"],allowed) || !Equals(resources["BackgroundSnowEnabled"],allowed))
+            throw new InvalidOperationException("Manual resume did not restore the requested effects.");
+        settings.ReduceLoad=true;
+        ThemeManager.SetDecorations(settings);
+        if(!Equals(resources["GarlandMotionEnabled"],false) || !Equals(resources["BackgroundSnowEnabled"],false) ||
+            settings.GarlandMotion!=DecorationMode.On || settings.BackgroundSnow!=DecorationMode.On)
+            throw new InvalidOperationException("Reduced load should suspend both effects without erasing preferences.");
         ThemeManager.SetDecorations(DecorationMode.Auto,DecorationMode.Auto);
         ThemeManager.SetTheme("Dark");
         Console.WriteLine("Per-surface players, device selectors, mini widths and holiday theme verified.");
+    }
+
+    private static void CheckLoudnessPositions()
+    {
+        // Measure the actual card without attaching to an audio endpoint or writing a profile.
+        var s=new AppSettings { UiScale=1, MiniPercent=PercentMode.Off, EmptyHeight=EmptyPlayer.Dynamic };
+        var main=new MainWindow(s);
+        var tray=new TrayFlyoutWindow(main);
+        foreach (var mode in new[]{TrayFlyoutMode.Mixer,TrayFlyoutMode.Audio,TrayFlyoutMode.Mini})
+        {
+            bool mini=mode==TrayFlyoutMode.Mini;
+            s.MiniPlayer=mini;
+            main.ApplyNewSettings();
+            main.ApplyTabSelection(mode==TrayFlyoutMode.Audio?"Output":"Mixer");
+            tray.ApplyTabLayout(mode);
+            foreach (var position in Enum.GetValues<LoudnessPosition>())
+            {
+                s.LoudnessButton=position;
+                main.ApplyNewSettings();
+                tray.ApplyMediaSettings();
+                foreach (var strip in new[]{main.MediaButtons,tray.TrayMedia})
+                {
+                    bool desktop=strip==main.MediaButtons;
+                    var action=desktop?main.MasterLoudnessButton:tray.TrayMasterLoudnessBtn;
+                    var picker=desktop?main.OutputPicker:tray.TrayOutputPicker;
+                    var volume=desktop?main.MasterVolumeRow:tray.TrayMasterVolumeRow;
+                    var host=(Grid)strip.Parent;
+                    double width=desktop && mini?222:306;
+                    void Expect(LoudnessPosition expected)
+                    {
+                        ContentHeight.InvalidatePath(action,host);
+                        host.Measure(new Size(width,double.PositiveInfinity));
+                        host.Arrange(new Rect(0,0,width,host.DesiredSize.Height));
+                        host.UpdateLayout();
+                        if ((action.Visibility==Visibility.Collapsed)!=(expected==LoudnessPosition.Hidden))
+                            throw new InvalidOperationException($"Loudness visibility in {strip.Place} for {expected}");
+                        if (expected==LoudnessPosition.Hidden)
+                        {
+                            if (volume.Margin.Right!=0 || strip.Surface.Margin.Right!=0)
+                                throw new InvalidOperationException("Hidden loudness leaves a gap.");
+                            return;
+                        }
+                        int row=expected==LoudnessPosition.Above?0:expected==LoudnessPosition.Right?1:2;
+                        var p=action.TranslatePoint(new Point(),host);
+                        var v=volume.TranslatePoint(new Point(),host);
+                        if (Grid.GetRow(action)!=row || action.ActualWidth<=0 || action.ActualHeight<=0 ||
+                            p.X< -1 || p.X+action.ActualWidth>width+1 || p.Y< -1 || p.Y+action.ActualHeight>host.ActualHeight+1)
+                            throw new InvalidOperationException($"Loudness bounds in {strip.Place} for {expected}");
+                        if ((row==0 && (p.Y+action.ActualHeight>v.Y+1 || (picker.Visibility==Visibility.Visible &&
+                                p.X+action.ActualWidth>picker.TranslatePoint(new Point(),host).X+1))) ||
+                            (row==1 && p.X+1<v.X+volume.ActualWidth) || (row==2 && p.Y+1<v.Y+volume.ActualHeight))
+                            throw new InvalidOperationException($"Loudness overlaps output controls in {strip.Place} for {expected}");
+                    }
+                    strip.Display("","",null,null,false);
+                    Expect(position);
+                    strip.Display("Track","Artist",false,null,true);
+                    Expect(position==LoudnessPosition.Hidden?position:LoudnessPosition.Below);
+                    strip.SetActionAvailable(false);
+                    Expect(LoudnessPosition.Hidden);
+                    strip.SetActionAvailable(true);
+                    s.Layout(strip.Place).Hidden=true;
+                    strip.SetPlace(strip.Place);
+                    Expect(position);
+                    s.Layout(strip.Place).Hidden=false;
+                    strip.SetPlace(strip.Place);
+                    strip.Display("","",null,null,false);
+                }
+            }
+        }
+        Console.WriteLine("Loudness positioning verified across window, tray and mini views.");
     }
 
     private static void CheckTransportLayout()
@@ -223,7 +454,7 @@ internal static class Smoke
                 double distance=TitleMotion.Distance(true,line,viewport);
                 if (distance<=0 || line<=viewport || viewport>=width || track+1<line || !strip.TitleClip.ClipToBounds)
                     throw new InvalidOperationException("Long title or viewport measured incorrectly. "+sizes);
-                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || Math.Abs(strip.SeekSpace.ActualWidth+(wide?0:(compact?options.CoverSize:40)+8)-host.ActualWidth)>1)
+                if (Math.Abs(host.ActualWidth-width)>1 || Math.Abs(host.ActualWidth-right)>1 || Math.Abs(strip.SeekSpace.ActualWidth+(wide?0:options.Cover(main?(compact?SurfaceMode.Mini:SurfaceMode.Main):(compact?SurfaceMode.Mini:SurfaceMode.Tray))+8)-host.ActualWidth)>1)
                     throw new InvalidOperationException("Seek row does not span the card. "+sizes);
 
                 var animation=MediaStrip.CreateTitleAnimation(distance);
@@ -234,7 +465,7 @@ internal static class Smoke
                     throw new InvalidOperationException("Title animation pace or endpoint changed. "+sizes);
 
                 double start=strip.SeekSpace.TranslatePoint(new Point(0,0),host).X;
-                if (Math.Abs(start-(wide?0:(compact?options.CoverSize:40)+8))>1 ||
+                if (Math.Abs(start-(wide?0:options.Cover(main?(compact?SurfaceMode.Mini:SurfaceMode.Main):(compact?SurfaceMode.Mini:SurfaceMode.Tray))+8))>1 ||
                     (compact && strip.Artwork.ActualWidth!=options.CoverSize))
                     throw new InvalidOperationException("Cover and seek intersection. "+sizes);
                 strip.Display("Hi","",true,null,true);

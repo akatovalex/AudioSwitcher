@@ -66,8 +66,8 @@ public partial class TrayFlyoutWindow : Window
         TrayMedia.TraySurface=true;
         TrayMedia.SetPlace(PlayerPlace.TrayMixer);
         TrayMedia.SetEdge(true);
-        TrayMedia.AlignAction(TrayMasterLoudnessBtn,TrayMasterCard);
-        TrayMedia.SizeChanged+=ListSizeChanged;
+        TrayMedia.AlignAction(TrayMasterLoudnessBtn,TrayMasterCard,TrayMasterHeader,TrayMasterVolumeRow);
+        TrayMasterActions.SizeChanged+=ListSizeChanged;
         SetMedia();
         TrayAppsList.ItemsSource = _apps;
         TrayHiddenAppsList.ItemsSource = _hiddenApps;
@@ -96,10 +96,13 @@ public partial class TrayFlyoutWindow : Window
     private void SetMedia()
     {
         var s=_controller.Settings;
+        CardAppearance.Apply(this,s);
         _tabs?.Set(s.TrayTabs,s.HideMiniLabel);
         Percentage.Apply(this,s.Percent(_mode==TrayFlyoutMode.Mini?SurfaceMode.Mini:SurfaceMode.Tray));
         UpdateGlass();
         UpdateSelectors();
+        Resources["DeviceLoudnessVisibility"] = s.LoudnessButton==LoudnessPosition.Hidden
+            ? Visibility.Collapsed : Visibility.Visible;
         TrayMedia.Configure(_controller.Media,s);
         SetOutputLabels(_mode==TrayFlyoutMode.Mini);
     }
@@ -145,7 +148,8 @@ public partial class TrayFlyoutWindow : Window
             SettingsStore.Save(_controller.Settings);
         }
         DeviceScroll.ScrollToTop();
-        TrayAppsScroll.ScrollToTop();
+        if(_controller.Settings.PrioritizePlayingApps && mode==TrayFlyoutMode.Mixer)TrayAppsScroll.ScrollToBottom();
+        else TrayAppsScroll.ScrollToTop();
         var tab = mode switch
         {
             TrayFlyoutMode.Mixer => NavMixer,
@@ -206,6 +210,15 @@ public partial class TrayFlyoutWindow : Window
             TrayDisabledExpander.IsExpanded = false;
         else
             TrayHiddenAppsExpander.IsExpanded = false;
+    }
+
+    private void TrayAppsScrollChanged(object sender,ScrollChangedEventArgs e)
+    {
+        if(e.OriginalSource!=TrayAppsScroll || _mode!=TrayFlyoutMode.Mixer ||
+           !_controller.Settings.PrioritizePlayingApps || _isDraggingItem ||
+           (e.ViewportHeightChange==0 && e.ExtentHeightChange==0))return;
+        double lastEnd=e.ExtentHeight-e.ExtentHeightChange-e.ViewportHeight+e.ViewportHeightChange;
+        if(e.VerticalOffset-e.VerticalChange>=lastEnd-1)TrayAppsScroll.ScrollToBottom();
     }
 
     public void HideFlyout()
@@ -282,11 +295,8 @@ public partial class TrayFlyoutWindow : Window
             MeterMotion.Clear(TrayMasterMeterTransform);
             MeterMotion.Clear(TrayMicMeterTransform);
         }
-        if (!options.HighlightActivity)
-        {
-            TrayMasterCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
-            TrayMicCard.SetResourceReference(Border.BorderBrushProperty,"CardBorderBrush");
-        }
+        CardAppearance.Highlight(TrayMasterCard,options.HighlightActivity && _masterPeak>0.015,"AccentSoftBorderBrush");
+        CardAppearance.Highlight(TrayMicCard,options.HighlightActivity && _micPeak>0.015,"CommsAccentBrush");
     }
 
     private void UpdateMeters()
@@ -303,9 +313,7 @@ public partial class TrayFlyoutWindow : Window
                 : audio.GetEndpointPeakLevel(EDataFlow.eCapture, _micDeviceId);
             _micPeak = SmoothPeak(_micPeak, rawMic);
             MeterMotion.Show(TrayMicMeterTransform, _micPeak, _controller.Settings);
-            TrayMicCard.BorderBrush = _controller.Settings.HighlightActivity && _micPeak > 0.015
-                ? ThemeManager.GetBrush("CommsAccentBrush")
-                : ThemeManager.GetBrush("CardBorderBrush");
+            CardAppearance.Highlight(TrayMicCard,_controller.Settings.HighlightActivity && _micPeak>0.015,"CommsAccentBrush");
         }
 
         // 2. Живой уровень общего вывода
@@ -316,9 +324,7 @@ public partial class TrayFlyoutWindow : Window
         _masterPeak = SmoothPeak(_masterPeak, rawMaster);
         if (_controller.Settings.SignalMetersFor(_mode==TrayFlyoutMode.Mini))
             MeterMotion.Show(TrayMasterMeterTransform, _masterPeak, _controller.Settings);
-        TrayMasterCard.BorderBrush = _controller.Settings.HighlightActivity && _masterPeak > 0.015
-            ? ThemeManager.GetBrush("AccentSoftBorderBrush")
-            : ThemeManager.GetBrush("CardBorderBrush");
+        CardAppearance.Highlight(TrayMasterCard,_controller.Settings.HighlightActivity && _masterPeak>0.015,"AccentSoftBorderBrush");
 
         // 3. Живые уровни приложений (кэшированные метры без пересоздания COM)
         if (_mode != TrayFlyoutMode.Mixer) return;
@@ -335,6 +341,7 @@ public partial class TrayFlyoutWindow : Window
                 var app = _apps[i];
                 if (!app.OnScreen) continue;
                 float peak = _peakBuffer.TryGetValue(app.ProcessId, out float p) ? p : 0f;
+                _controller.Media.ObserveAudio(app,peak);
                 app.UpdatePeakLevel(peak);
             }
 
@@ -363,7 +370,7 @@ public partial class TrayFlyoutWindow : Window
 
     private void RefreshMixer(AudioManager audio)
     {
-        if (_controller.VolumeBusy) return;
+        if (_controller.VolumeBusy || _isDraggingItem) return;
         _controller.Media.Probe();
         TrayMedia.RefreshOverlay();
         _isUpdatingUi = true;
@@ -382,7 +389,7 @@ public partial class TrayFlyoutWindow : Window
                 if (!mic.HasDevice)
                 {
                     TrayMicMeterTransform.ScaleX = _micPeak = 0;
-                    TrayMicCard.BorderBrush = ThemeManager.GetBrush("CardBorderBrush");
+                    CardAppearance.Highlight(TrayMicCard,false,"CommsAccentBrush");
                     TrayMicDeviceName.ToolTip=null;
                     TrayMicDeviceName.Text = Loc.Instance.NoActiveMicShort;
                     TrayMicSlider.Value = 0;
@@ -421,7 +428,8 @@ public partial class TrayFlyoutWindow : Window
                 settings.FavoriteApps,
                 settings.HiddenApps,
                 settings.AppOrder,
-                cacheMeters: _controller.Settings.NeedPeaks);
+                cacheMeters: settings.NeedPeaks, sampleForOrder: settings.PrioritizePlayingApps);
+            if(settings.PrioritizePlayingApps)_controller.Media.SortApps(groups.Visible,true);
 
             SyncAppCollection(_apps, groups.Visible);
             SyncAppCollection(_hiddenApps, groups.Hidden);
@@ -507,11 +515,18 @@ public partial class TrayFlyoutWindow : Window
     private void ApplyMasterVisuals(int percent, bool isMuted)
     {
         bool effMuted = isMuted || percent <= 0;
-        TrayMasterPercentText.Text = effMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        TrayMasterPercentText.Text = isMuted ? Loc.Instance.MutedLabel : $"{percent}%";
+        string action=Loc.Instance.IsEnglish?(isMuted?"Unmute output":"Mute output"):
+            (isMuted?"Включить звук устройства":"Выключить звук устройства");
+        if(!Equals(TrayMasterMuteBtn.ToolTip,action))
+        {
+            TrayMasterMuteBtn.ToolTip=action;
+            System.Windows.Automation.AutomationProperties.SetName(TrayMasterMuteBtn,action);
+        }
         TrayMasterSlider.Foreground = effMuted
             ? ThemeManager.GetBrush("TextSubtleBrush")
             : ThemeManager.GetBrush("AccentBrush");
-        TrayMasterMuteIcon.Data = effMuted
+        TrayMasterMuteIcon.Data = isMuted
             ? IconAssets.SpeakerOffGeometry
             : IconAssets.SpeakerOnGeometry;
         TrayMasterFillClip.Rect = SafeClipRect(IconAssets.CreateSpeakerFillClipRect(percent, isMuted));
@@ -746,12 +761,8 @@ public partial class TrayFlyoutWindow : Window
 
     private void MasterMute_Click(object sender, RoutedEventArgs e)
     {
-        var audio = _controller.AudioManagerInstance;
-        if (audio == null) return;
-
-        audio.SetMasterMute(!_masterMuted);
-        RefreshContent(reposition: false);
-        _controller.NotifyExternalAudioChange();
+        _controller.TogglePlaybackMute(_masterDeviceId);
+        RefreshContent(reposition:false);
     }
 
     private async void MasterLoudness_Click(object sender, RoutedEventArgs e)
@@ -915,7 +926,7 @@ public partial class TrayFlyoutWindow : Window
 
                 var item = new MenuItem
                 {
-                    Header = dev.Title,
+                    Header = dev.HasSubtitle && !_controller.Settings.HideMenuProvider?dev.Title+" · "+dev.Subtitle:dev.Title,
                     IsChecked = isSelected,
                     Style = itemStyle
                 };

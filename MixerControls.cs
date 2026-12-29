@@ -41,7 +41,7 @@ public partial class MainWindow
     {
         bool show=_settings.MixerSelectors && !_miniActive && TabMixer.IsChecked==true;
         OutputPicker.Visibility=MicPicker.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-        DeviceCaption.SetProvider(this,_settings.HideProvider?Visibility.Collapsed:Visibility.Visible);
+        DeviceCaption.SetProvider(this,_settings.HideListProvider?Visibility.Collapsed:Visibility.Visible);
     }
 
     // Keep the very same mic control (and its bindings) on both tabs. The mixer
@@ -89,7 +89,7 @@ public partial class TrayFlyoutWindow
         var settings=_controller.Settings;
         var visible=_mode==TrayFlyoutMode.Mixer && settings.TraySelectors;
         TrayMicPicker.Visibility=TrayOutputPicker.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
-        DeviceCaption.SetProvider(this,settings.HideProvider?Visibility.Collapsed:Visibility.Visible);
+        DeviceCaption.SetProvider(this,settings.HideListProvider?Visibility.Collapsed:Visibility.Visible);
     }
     private void TrayPicker_Click(object sender,RoutedEventArgs e)
     {

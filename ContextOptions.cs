@@ -44,7 +44,7 @@ public partial class MainWindow
             double scale=tray==null?_uiScale:FlyoutScale(tray.LastMode);
             var menu=new ContextMenu{PlacementTarget=owner,Placement=PlacementMode.MousePoint,
                 LayoutTransform=new ScaleTransform(scale,scale)};
-            int page=6;
+            int page=3;
             MenuItem Add(ItemsControl parent,string text,Action? command=null,bool? active=null,bool enabled=true)
             {
                 var item=new MenuItem{Header=text,IsChecked=active==true,IsEnabled=enabled};
@@ -66,9 +66,17 @@ public partial class MainWindow
             {
                 Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{
                     _settingsPopupClosedAt=DateTime.MinValue;
-                    if(index==5)EditLayout(place);
-                    OpenSettings(tray?.TrayFooter??(FrameworkElement)TopBarBorder);
+                    OpenSettings(tray?.TrayFooter??(FrameworkElement)TopBarBorder, index==6 ? place : null);
                     ((RadioButton)PageButtons.Children[index]).IsChecked=true;
+                    if(index is 3 or 6)
+                    {
+                        // Skip shared controls when jumping straight to a view from its context menu.
+                        var anchor=index==6 ? PlayerScope : WindowScope;
+                        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{
+                            if(SettingsPopup.IsOpen && anchor.IsVisible)
+                                SettingsScroll.ScrollToVerticalOffset(Math.Max(0,anchor.TranslatePoint(new Point(),Pages).Y-32));
+                        });
+                    }
                 });
             }
             if(In(nav))
@@ -79,7 +87,7 @@ public partial class MainWindow
             }
             else if(visibilityTarget())
             {
-                page=5;
+                page=6;
                 if(In(strip.Artwork))
                 {
                     Toggle(L("Show artwork","Показывать обложку"),_settings.MediaArtwork,v=>_settings.MediaArtwork=v);
@@ -105,7 +113,7 @@ public partial class MainWindow
             }
             else if(volume)
             {
-                page=mini?5:6;
+                page=3;
                 Select(PercentChoice(mode));
                 if(mini)
                 {
@@ -127,7 +135,8 @@ public partial class MainWindow
                 Select(AlignChoice(),true);
                 if(mini) Select(HeightChoice(),true);
                 Toggle(GlassTitle,_settings.Glass(mode).Enabled,b=>_settings.Glass(mode).Enabled=b);
-                Add(menu,Loc.Instance.AeroOptions,()=>Preferences(7));
+                Toggle(ConstantTitle,_settings.Glass(mode).Constant,b=>_settings.Glass(mode).Constant=b);
+                Add(menu,Loc.Instance.AeroOptions,()=>Preferences(4));
                 var hidden=Add(menu,L("Hidden elements","Скрытые элементы"));
                 void Recover(bool off,string name,Action restore)
                 { if(off) Add(hidden,name,()=>ApplyChoice(restore)); }
@@ -152,7 +161,7 @@ public partial class MainWindow
                 {
                     var perApp=_settings.Layout(appPlace);
                     Toggle(HideRowPlayersLabel,perApp.Hidden,v=>perApp.Hidden=v);
-                    if(appRow)page=5;
+                    if(appRow)page=6;
                 }
                 if(In(target) || In(mic))Toggle(ProviderLabel,_settings.HideProvider,v=>_settings.HideProvider=v);
             }

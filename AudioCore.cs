@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -60,9 +59,6 @@ public sealed partial class AudioManager : IDisposable
     private const ushort VT_LPWSTR = 31;
     private const ushort VT_CLSID = 72;
 
-    private static readonly Regex EndpointIdRegex = new(
-        @"^\{[0-9a-fA-F]{1,8}\.[0-9a-fA-F]{1,8}\.[0-9a-fA-F]{1,8}\.[0-9a-fA-F]{8}\}\.\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Guid IID_IAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
     private static readonly Guid IID_IAudioMeterInformation = new("C02216F6-8C67-4B5B-9D00-D008E73E0064");
@@ -145,8 +141,7 @@ public sealed partial class AudioManager : IDisposable
         _audioPolicyConfig = new AudioPolicyConfigClient();
     }
 
-    public static bool IsValidEndpointId(string? deviceId) =>
-        !string.IsNullOrEmpty(deviceId) && deviceId.Length <= 80 && EndpointIdRegex.IsMatch(deviceId) && !deviceId.EndsWith('\n');
+    public static bool IsValidEndpointId(string? deviceId) => SettingsStore.IsValidEndpointId(deviceId);
 
     public void ClearTransientCaches()
     {
@@ -835,7 +830,32 @@ public sealed partial class AudioManager : IDisposable
     }
 
     public void SetMasterVolume(int percent) => SetEndpointVolumeByRole(EDataFlow.eRender, ERole.eConsole, percent);
-    public void SetMasterMute(bool muted) => SetEndpointMuteByRole(EDataFlow.eRender, ERole.eConsole, muted);
+
+    // Toggle the endpoint displayed by this control. A refresh may be queued after
+    // a hardware-key press, so a cached mute flag cannot determine the next state.
+    internal bool ToggleMasterMute(string? deviceId)
+    {
+        if(!IsValidEndpointId(deviceId))return false;
+        try
+        {
+            if(_enumerator.GetDevice(deviceId!,out var device)<0 || device==null)return false;
+            try
+            {
+                Guid iid=IID_IAudioEndpointVolume;
+                int hr=device.Activate(ref iid,CLSCTX_ALL,IntPtr.Zero,out object obj);
+                try
+                {
+                    if(hr<0 || obj is not IAudioEndpointVolume volume)return false;
+                    Guid context=Guid.Empty;
+                    return OutputMute.Toggle(() => volume.GetMute(out bool state)>=0 ? state : null,
+                        muted=>volume.SetMute(muted,ref context));
+                }
+                finally{ReleaseAcquired(obj);}
+            }
+            finally{ReleaseAcquired(device);}
+        }
+        catch(Exception ex){Diagnostics.Log.Write("Toggle playback mute",ex);return false;}
+    }
 
     public void SetCaptureVolume(string? deviceId, int percent)
     {
@@ -1290,7 +1310,7 @@ public sealed partial class AudioManager : IDisposable
         IReadOnlyCollection<string>? favoriteApps,
         IReadOnlyCollection<string>? hiddenApps,
         IReadOnlyList<string>? appOrder,
-        bool cacheMeters = true)
+        bool cacheMeters = true, bool sampleForOrder = false)
     {
         var byPid = new Dictionary<uint, (string AppKey, string Name, float Volume, bool Muted, bool IsSystem, ImageSource? Icon, bool HasActiveStream, float Peak)>();
         var deviceNameMap = new Dictionary<string, string>(activeOutputs.Count, StringComparer.OrdinalIgnoreCase);
@@ -1353,7 +1373,7 @@ public sealed partial class AudioManager : IDisposable
                                                 continue;
 
                                             float peak = 0f;
-                                            if (cacheMeters && ctrl is IAudioMeterInformation meter)
+                                            if ((cacheMeters || sampleForOrder) && ctrl is IAudioMeterInformation meter)
                                             {
                                                 if (!muted && state == AudioSessionState.Active)
                                                     meter.GetPeakValue(out peak);

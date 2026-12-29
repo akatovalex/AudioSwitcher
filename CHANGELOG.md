@@ -1,5 +1,25 @@
 # Change log
 
+## 1.3.6
+
+- Share two background switches between the window and tray. Hide current output and mic backgrounds by default, keeping app backgrounds visible.
+- Anchor automatic height changes to the bottom bar in reverse order even after an idle session changes height.
+- Keep the last valid track in each open session when the player reports idle status or empty metadata. Remove closed sessions and retain source selection across multiple browsers.
+- Restore the last visible window and its mode on manual startup and Windows sign-in. Keep a tray-only session hidden.
+- Offer right, above and classic positions for loudness without a player. Add an option to hide it everywhere.
+- Use the local holiday period for automatic seek color, garland glow and background snow. Leave static edge snow off by default.
+
+- Add optional garland glow and background snowfall to the window, mini player and tray. Save a separate pause setting for decorations.
+- Stop animation clocks in hidden or minimized windows. Respect reduced load, Windows motion preferences and high contrast.
+
+- Read and verify output mute on the displayed endpoint. Show zero volume separately from explicit mute.
+- Prioritize playing media, paused media and audible app rows without changing the saved list.
+- Use consistent cards for shared settings and one view selector across scaling, window options, transparency and playback.
+- Move the version, profile transfer and both reset actions to the last tab with diagnostics. Confirm imports and back up the previous profile.
+- Separate provider preferences on volume cards, device lists and menus. Fit both windows to content and use 60 px artwork on new profiles.
+- Add constant opacity, restore native alpha after frame changes and start with 90% opacity while transparency stays off.
+- Place trees beside the tabs. Add independent snow, extra lights and slider ornaments.
+
 ## 1.3.5
 
 - Separate trees and garlands from the theme with independent Auto, On and Off modes.

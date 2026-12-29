@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Wpf/**/*.cs" />
-    <Compile Include="../SessionRepeat.cs;../PlayerOptions.cs;../ReleaseOptions.cs;../ErrorLog.cs;../Preferences.cs;../IconPixels.cs;../LayoutOrder.cs;../DeviceModels.cs;../Localization.cs;../VolumeQueue.cs" />
+    <Compile Include="../HolidayMotionPolicy.cs;../MixerPolicy.cs;../SettingsTransfer.cs;../SessionRepeat.cs;../SessionPresence.cs;../PlayerOptions.cs;../ReleaseOptions.cs;../ErrorLog.cs;../Preferences.cs;../IconPixels.cs;../LayoutOrder.cs;../DeviceModels.cs;../Localization.cs;../VolumeQueue.cs" />
   </ItemGroup>
 </Project>

@@ -39,7 +39,7 @@ public partial class MainWindow
             inputs ? _settings.CaptureOrder : _settings.RenderOrder);
         foreach(var d in items)
         {
-            string label=d.HasSubtitle && !_settings.HideProvider ? d.Title+" · "+d.Subtitle : d.Title;
+            string label=d.HasSubtitle && !_settings.HideMenuProvider ? d.Title+" · "+d.Subtitle : d.Title;
             var entry=new MenuItem { Header=label, ToolTip=label, MaxWidth=310,
                 Style=(Style)FindResource("DarkMenuItemStyle"), IsChecked=d.IsDefault,
                 Tag=inputs ? "Input" : "Output" };

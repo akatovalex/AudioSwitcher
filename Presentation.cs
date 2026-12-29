@@ -6,6 +6,37 @@ using System.Windows.Automation;
 
 namespace AudioSwitch;
 
+// Only paint changes. Keeping a transparent brush preserves drag and menu hit targets.
+public static class CardAppearance
+{
+    public static readonly DependencyProperty FlatDevicesProperty=DependencyProperty.RegisterAttached(
+        "FlatDevices",typeof(bool),typeof(CardAppearance),
+        new FrameworkPropertyMetadata(true,FrameworkPropertyMetadataOptions.Inherits));
+    public static readonly DependencyProperty FlatAppsProperty=DependencyProperty.RegisterAttached(
+        "FlatApps",typeof(bool),typeof(CardAppearance),
+        new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.Inherits));
+    public static bool GetFlatDevices(DependencyObject o)=>(bool)o.GetValue(FlatDevicesProperty);
+    public static void SetFlatDevices(DependencyObject o,bool value)=>o.SetValue(FlatDevicesProperty,value);
+    public static bool GetFlatApps(DependencyObject o)=>(bool)o.GetValue(FlatAppsProperty);
+    public static void SetFlatApps(DependencyObject o,bool value)=>o.SetValue(FlatAppsProperty,value);
+
+    internal static void Apply(Window window,AppSettings settings)
+    {
+        SetFlatDevices(window,settings.HideDeviceCards || (window is MainWindow && settings.MiniPlayer));
+        SetFlatApps(window,settings.HideAppCards);
+    }
+
+    // The optional activity outline is transient. Clear its override when sound falls silent
+    // so the current style follows both the theme and live background preferences.
+    internal static void Highlight(Border card,bool active,string brushKey)
+    {
+        bool highlighted=card.ReadLocalValue(Border.BorderBrushProperty)!=DependencyProperty.UnsetValue;
+        if(active==highlighted)return;
+        if(active)card.SetResourceReference(Border.BorderBrushProperty,brushKey);
+        else card.ClearValue(Border.BorderBrushProperty);
+    }
+}
+
 public static class Percentage
 {
     public static readonly DependencyProperty AboveProperty=DependencyProperty.RegisterAttached("Above",typeof(Visibility),

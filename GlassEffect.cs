@@ -21,11 +21,16 @@ internal sealed class GlassEffect : IDisposable
     [DllImport("user32.dll",EntryPoint="GetWindowLongW")] private static extern int ReadStyle(nint h,int index);
     [DllImport("user32.dll",EntryPoint="SetWindowLongW",SetLastError=true)] private static extern int WriteStyle(nint h,int index,int value);
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(nint hwnd,uint key,byte alpha,uint flags);
+    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint hwnd,out uint key,out byte alpha,out uint flags);
     private readonly Window _owner;
     private readonly Border _panel;
     private readonly nint _handle;
     private readonly bool _tray;
-    private bool _layered,_acrylic,_rendering,_disposed;
+    private bool _layered,_acrylic,_rendering,_disposed,_constant,_repairQueued,_writing;
+    private bool _addedStyle,_savedAlpha;
+    private byte _originalAlpha;
+    private uint _originalKey,_originalFlags;
+    private readonly HwndSource? _source;
     private double _from=1,_goal=1,_value=1,_rest;
     private long _start;
     private double _controlFrom=1,_controlGoal=1,_controlRest=1,_controlValue=1;
@@ -50,8 +55,9 @@ internal sealed class GlassEffect : IDisposable
             instance=new GlassEffect(w,panel,blur);
         }
         instance._hold=hold?1:0;
+        instance._constant=settings.Constant;
         instance._controlRest=settings.Controls/100d;
-        instance._rest=(instance._layered?Math.Max(55,settings.Opacity):settings.Opacity)/100d;
+        instance._rest=settings.Opacity/100d;
         if(ThemeManager.GetBrush("WindowBgBrush") is SolidColorBrush fill && instance._tint!=null)
         {
             instance._tint.Color=fill.Color;
@@ -62,6 +68,7 @@ internal sealed class GlassEffect : IDisposable
             }
         }
         instance.Evaluate();
+        instance.RestoreSurface();
     }
 
     private GlassEffect(Window w,Border panel,bool blur)
@@ -71,6 +78,7 @@ internal sealed class GlassEffect : IDisposable
         _panel=panel;
         _tray=w.AllowsTransparency;
         _handle=new WindowInteropHelper(w).Handle;
+        _source=PresentationSource.FromVisual(w) as HwndSource;
         if(blur)
         {
             int type=3;
@@ -94,23 +102,72 @@ internal sealed class GlassEffect : IDisposable
         }
         else
         {
-            int style=ReadStyle(_handle,StyleIndex);
-            if((style&Layered)==0)
-            {
-                WriteStyle(_handle,StyleIndex,style|Layered);
-                _layered=(ReadStyle(_handle,StyleIndex)&Layered)!=0;
-                if(_layered && !SetLayeredWindowAttributes(_handle,0,255,2))
-                {
-                    WriteStyle(_handle,StyleIndex,style);
-                    _layered=false;
-                }
-            }
+            _layered=true;
+            _savedAlpha=(ReadStyle(_handle,StyleIndex)&Layered)!=0 &&
+                GetLayeredWindowAttributes(_handle,out _originalKey,out _originalAlpha,out _originalFlags);
         }
+        _source?.AddHook(ObserveWindow);
         w.MouseEnter+=MouseChanged;
         w.MouseLeave+=MouseChanged;
         w.AddHandler(Mouse.GotMouseCaptureEvent,new MouseEventHandler(MouseChanged),true);
         w.AddHandler(Mouse.LostMouseCaptureEvent,new MouseEventHandler(MouseChanged),true);
     }
+
+    // WindowChrome can rebuild the frame after a resize, display change or restore.
+    // Verify alpha after that message has completed, outside the native callback.
+    private nint ObserveWindow(nint hwnd,int msg,nint wParam,nint lParam,ref bool handled)
+    {
+        if(!_disposed && !_tray && !_writing && !_repairQueued &&
+            (msg==0x007D || msg==0x031E || msg==0x02E0 || msg==0x031A || msg==0x0018 ||
+             msg==0x0047 && _layered && (ReadStyle(hwnd,StyleIndex)&Layered)==0))
+        {
+            _repairQueued=true;
+            _owner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
+                _repairQueued=false;
+                RestoreSurface();
+            }));
+        }
+        return 0;
+    }
+
+    private void RestoreSurface()
+    {
+        if(_disposed || _source==null || _source.IsDisposed)return;
+        if(_acrylic)
+        {
+            if(_source.CompositionTarget is HwndTarget target)target.BackgroundColor=Colors.Transparent;
+            int type=3;
+            var glass=new Insets{Left=-1,Right=-1,Top=-1,Bottom=-1};
+            DwmSetWindowAttribute(_handle,38,ref type,4);
+            DwmExtendFrameIntoClientArea(_handle,ref glass);
+        }
+        if(_layered)ApplyWindowAlpha(GlassPolicy.Alpha(_value));
+    }
+
+    private void ApplyWindowAlpha(byte alpha)
+    {
+        if(_disposed || _writing)return;
+        _writing=true;
+        try
+        {
+            int styles=ReadStyle(_handle,StyleIndex);
+            if((styles&Layered)==0)
+            {
+                WriteStyle(_handle,StyleIndex,styles|Layered);
+                _addedStyle=true;
+            }
+            if(!SetLayeredWindowAttributes(_handle,0,alpha,2) && !_reported)
+            {
+                _reported=true;
+                Diagnostics.Log.Write("Apply window opacity",null);
+            }
+        }
+        finally{_writing=false;}
+    }
+    private bool _reported;
+    internal bool AlphaIsApplied(double percent)=>
+        _layered && GetLayeredWindowAttributes(_handle,out _,out byte applied,out uint flags) &&
+        (flags&2)!=0 && applied==GlassPolicy.Alpha(percent/100);
 
     private void ResetBackdrop()
     {
@@ -126,8 +183,8 @@ internal sealed class GlassEffect : IDisposable
     private void Evaluate()
     {
         if(_disposed)return;
-        double target=_hold!=0 || _owner.IsMouseOver || _owner.IsMouseCaptureWithin?1:_rest;
-        double controls=_hold!=0 || _owner.IsMouseOver || _owner.IsMouseCaptureWithin?1:_controlRest;
+        var (target,controls)=GlassPolicy.Target(_constant,_hold!=0,_owner.IsMouseOver,
+            _owner.IsMouseCaptureWithin,_rest,_controlRest,_layered);
         if(_goal==target && _controlGoal==controls)return;
         _controlFrom=_controlValue;
         _controlGoal=controls;
@@ -143,12 +200,7 @@ internal sealed class GlassEffect : IDisposable
         _controlValue=_controlFrom+(_controlGoal-_controlFrom)*t*t*(3-2*t);
         if(_panel.Child is {} content)content.Opacity=_controlValue;
         if(_tint!=null) _tint.Opacity=_value;
-        else if(_layered)
-        {
-            // The unblurred fallback has a readability floor for the complete HWND.
-            byte alpha=(byte)Math.Round(255*_value);
-            SetLayeredWindowAttributes(_handle,0,alpha,2);
-        }
+        else if(_layered)ApplyWindowAlpha(GlassPolicy.Alpha(_value));
         if(t>=1 || !_owner.IsVisible) Stop();
     }
     private void Stop()
@@ -162,6 +214,7 @@ internal sealed class GlassEffect : IDisposable
         if(_disposed)return;
         _disposed=true;
         Stop();
+        if(_source is {IsDisposed:false})_source.RemoveHook(ObserveWindow);
         _owner.MouseEnter-=MouseChanged;
         _owner.MouseLeave-=MouseChanged;
         _owner.RemoveHandler(Mouse.GotMouseCaptureEvent,new MouseEventHandler(MouseChanged));
@@ -177,8 +230,10 @@ internal sealed class GlassEffect : IDisposable
         }
         if(_layered)
         {
-            SetLayeredWindowAttributes(_handle,0,255,2);
-            WriteStyle(_handle,StyleIndex,ReadStyle(_handle,StyleIndex)&~Layered);
+            if(_savedAlpha)SetLayeredWindowAttributes(_handle,_originalKey,_originalAlpha,_originalFlags);
+            else SetLayeredWindowAttributes(_handle,0,255,2);
+            if(_addedStyle && !_savedAlpha)
+                WriteStyle(_handle,StyleIndex,ReadStyle(_handle,StyleIndex)&~Layered);
         }
     }
 }
@@ -194,11 +249,7 @@ public partial class MainWindow
     {
         if(_isExplicitExit || MainCardBorder==null) return;
         GlassEffect.Update(ref _glass,this,MainCardBorder,_settings.Glass(Mode),_settings.ReduceLoad,_mainHeld);
-        if(_miniActive)
-        {
-            TopBarBorder.Background=Brushes.Transparent;
-            MasterCard.Background=Brushes.Transparent;
-        }
+        if(_miniActive) TopBarBorder.Background=Brushes.Transparent;
         _trayFlyout?.UpdateGlass();
     }
     internal void HoldMenu(Window owner,ContextMenu menu)

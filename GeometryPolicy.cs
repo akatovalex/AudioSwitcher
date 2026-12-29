@@ -154,9 +154,13 @@ public partial class MainWindow
                 if(Math.Abs(ActualWidth-width)>1)SetPhysicalWidth(display,width);
             }
             var height=FrameOptions.Bound(HeightRule,ActualHeight,_naturalHeight,MinHeight,work.Height);
-            if(Following && !_fitQueued)FitContent();
-            else if(Math.Abs(ActualHeight-height)>1)
-                ApplyWindowPlacement(Math.Clamp(Top,work.Top,Math.Max(work.Top,work.Bottom-height)),height);
+            // Never let the second measure pass resize from the top while a fit is pending.
+            if (Following)
+            {
+                if (!_fitQueued) FitContent();
+            }
+            else if (Math.Abs(ActualHeight-height)>1)
+                FitHeightAtCurrentEdge(work,height);
         });
     }
 
@@ -170,7 +174,7 @@ public partial class MainWindow
         Frame.FullWidths.Remove(DisplayInfo.For(this).Id);_lastWideDisplay=null;
         _externalPlacement=_manualHeightOverride=false;
         if(_miniActive){_settings.MiniHeight=null;_settings.MiniDisplay=null;}
-        _tabBottom=null;
+        _pendingBottom=null;
         _applyingScale=true;
         try
         {

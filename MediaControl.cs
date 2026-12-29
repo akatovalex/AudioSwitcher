@@ -93,7 +93,7 @@ internal sealed partial class MediaSession
     private void ReleaseSources()
     {
         foreach(var s in _available.Keys)try{s.PlaybackInfoChanged-=Changed;}catch{}
-        _available.Clear();_pin=null;
+        _available.Clear();_knownTracks.Clear();_pin=null;
         if(_manager!=null)try{_manager.SessionsChanged-=ListChanged;}catch{}
     }
     // Keep the exact session while visible. Restore by application only for a unique match.
@@ -104,16 +104,20 @@ internal sealed partial class MediaSession
         {
             var current=_manager.GetCurrentSession();
             var list=_manager.GetSessions().Distinct().ToList();
+            var states=list.ToDictionary(s=>s,State);
+            // A session can report Closed one notification before it leaves the list.
+            list.RemoveAll(s=>states[s]==Status.Closed);
             foreach(var s in _available.Keys.Except(list).ToArray())
             {
                 try{s.PlaybackInfoChanged-=Changed;}catch{}
                 _available.Remove(s);
+                _knownTracks.Remove(s);
                 EndLoop(s);
                 if(s==_pin){_pin=null;_pinnedId="";}
             }
             foreach(var s in list)
             {
-                var state=State(s);
+                var state=states[s];
                 if(!_available.TryGetValue(s,out var old))
                 {
                     s.PlaybackInfoChanged+=Changed;
@@ -121,6 +125,7 @@ internal sealed partial class MediaSession
                 }
                 else if(state==Status.Playing && old!=state)fresh=s;
                 _available[s]=state;
+                ObserveTrack(s,state);
             }
             SyncPlayers();
             if(!NeedViews)return;
@@ -136,7 +141,8 @@ internal sealed partial class MediaSession
             int last=auto?-1:Index(_session);
             if(last<0 && !auto && !list.Any(s=>_available[s]==Status.Playing))last=Unique(_remembered);
             int selected=PlaybackPolicy.Select(list.Count,Index(current),last,Index(_pin),Index(fresh),
-                i=>_available[list[i]]==Status.Playing,i=>_available[list[i]]==Status.Paused);
+                i=>_available[list[i]]==Status.Playing,i=>_available[list[i]]==Status.Paused,
+                i=>_knownTracks.Contains(list[i]));
             var next=selected<0?null:list[selected];
             if(next!=_session)
             {
@@ -219,9 +225,10 @@ internal sealed partial class MediaSession
         try
         {
             var m=await session.TryGetMediaPropertiesAsync();
-            if(revision!=_read || session!=_session)return;
-            string title=Clean(m?.Title),artist=Clean(m?.Artist);
-            if(artist.Length==0)artist=Clean(m?.AlbumArtist);
+            if(revision!=_read || session!=_session || m==null || _status==Status.Closed)return;
+            string title=Clean(m.Title),artist=Clean(m.Artist);
+            if(artist.Length==0)artist=Clean(m.AlbumArtist);
+            if (KeepIdleMetadata(_status,title,artist,_title,_artist,_cover!=null)) return;
             bool changed=title!=_title || artist!=_artist;
             if(changed)
             {
@@ -230,15 +237,16 @@ internal sealed partial class MediaSession
                 Diagnostics.Log.Step("Track changed");
             }
             if(changed || !probe)Publish();
-            if(!_art || _status is Status.Stopped or Status.Closed)return;
+            if(!_art || _status==Status.Closed || (_status==Status.Stopped && !Hub._knownTracks.Contains(session)))return;
             if(!retry && (changed || !probe))_=RetryArtwork(revision,session);
             BitmapSource? image=null;
-            if(m?.Thumbnail!=null)
+            if(m.Thumbnail!=null)
             {
                 try{image=await ReadImage(m.Thumbnail);}
                 catch(Exception ex){Diagnostics.Log.Write("Read album art",ex);}
             }
             if(revision!=_read || session!=_session || !_art)return;
+            if(image==null && !changed && _status!=Status.Playing && _cover!=null)return;
             var fallback=image==null?await AppImage(Owner):null;
             if(revision!=_read || session!=_session || !_art)return;
             _cover=image;_fallbackLogo=fallback;Publish();
@@ -247,7 +255,7 @@ internal sealed partial class MediaSession
         {
             if(revision!=_read)return;
             Diagnostics.Log.Write("Read track metadata",ex);
-            if(!probe){_title=_artist="";_cover=_fallbackLogo=null;Publish();}
+            // A transient read error is not a track change. Unbind clears the old session.
         }
     }
 }
