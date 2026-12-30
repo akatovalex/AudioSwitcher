@@ -561,7 +561,7 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
 {
     var pref=new AppSettings();
     Check(pref.UiScale==1.2 && !pref.LogErrors && !pref.DetailedDiagnostics && pref.AllowSeekRepeat &&
-        !pref.DesktopFrame.Stretch && !pref.PlayerFrame.Stretch && pref.SeekColor==TimelineColor.Auto,
+        pref.DesktopFrame.Stretch && pref.PlayerFrame.Stretch && pref.SeekColor==TimelineColor.Auto,
         "New installations use conservative media defaults");
     var oldView=JsonSerializer.Deserialize<AppSettings>("""{"UiScale":1,"GeometryLocked":true,"LimitGrowth":true,"CoverSize":52}""")!;
     oldView.NormalizeView();
@@ -743,6 +743,7 @@ Check(releases == 2 && !retryQueue.HasWork, "Recovered writer released");
 }
 ReleaseChecks.Run(Check);
 MediaSession.CheckPresence(Check);
+MediaSession.CheckWheel(Check);
 MediaSession.CheckRepeat(Check);
 Console.WriteLine($"{total} checks passed");
 

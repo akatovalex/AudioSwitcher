@@ -14,7 +14,25 @@ internal static class WindowsLab
 {
     [DllImport("user32.dll")] private static extern uint GetGuiResources(nint process,uint flags);
 
-    public static void Run(bool soak)
+    // Compare only the isolated decorative visuals. Do not capture the desktop,
+    // save pixels to disk or rely on the number of allocated animation clocks.
+    private static byte[] Pixels(FrameworkElement element)
+    {
+        const int width=360,height=240;
+        var visual=new DrawingVisual();
+        using(var dc=visual.RenderOpen())
+        {
+            var brush=new VisualBrush(element){Stretch=Stretch.Fill,AutoLayoutContent=false};
+            dc.DrawRectangle(brush,null,new Rect(0,0,width,height));
+        }
+        var frame=new System.Windows.Media.Imaging.RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+        frame.Render(visual);
+        var bytes=new byte[width*height*4];
+        frame.CopyPixels(bytes,width*4,0);
+        return bytes;
+    }
+
+    public static void Run(bool soak,bool effectsOnly=false)
     {
         CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
         var folder=Path.GetFullPath("artifacts");
@@ -31,7 +49,12 @@ internal static class WindowsLab
         source.Content=null;
         root.IsHitTestVisible=false;
         var window=new Window { Title="AudioSwitch | Windows lab", Width=400,Height=400,
+            WindowStyle=WindowStyle.None, AllowsTransparency=GlassEffect.PerPixelDesktop,
+            Background=ThemeManager.GetBrush("WindowBgBrush"),
             Content=root, WindowStartupLocation=WindowStartupLocation.CenterScreen, TaskbarItemInfo=new TaskbarItemInfo() };
+        WindowChrome.SetWindowChrome(window,new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),
+            GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(0),UseAeroCaptionButtons=false});
+        Console.WriteLine($"OS {Environment.OSVersion.Version}, per-pixel {window.AllowsTransparency}, Windows animations {SystemParameters.ClientAreaAnimation}, high contrast {SystemParameters.HighContrast}");
         var frames=Enumerable.Range(0,11).Select(i=>AppIcons.Image(IconKind.Ring,Colors.White,32,i*10,i==0,i%2==0)).ToArray();
         window.Icon=frames[7];
         bool quit=false;
@@ -76,6 +99,48 @@ internal static class WindowsLab
         try
         {
             window.Show();
+            if(effectsOnly)
+            {
+                if(SystemParameters.HighContrast)
+                {
+                    Console.WriteLine("Skipped. High contrast intentionally disables transparency and decorations.");
+                    return;
+                }
+                settings.HolidayLights=settings.ExtraLights=DecorationMode.On;
+                settings.GarlandMotion=settings.BackgroundSnow=DecorationMode.On;
+                ThemeManager.SetDecorations(settings);
+                var option=new GlassOptions{Enabled=true,Constant=true,Blur=0,Opacity=64,Controls=89};
+                GlassEffect.Update(ref glass,window,source.MainCardBorder,option,false,true);
+                Series("effects-warmup",6);
+                if(quit)return;
+                var lights=Pixels(source.FestiveTrim);
+                var flakes=Pixels(source.FallingSnow);
+                Series("effects-motion",7);
+                if(quit)return;
+                bool moved=!lights.SequenceEqual(Pixels(source.FestiveTrim));
+                bool fell=!flakes.SequenceEqual(Pixels(source.FallingSnow));
+                Console.WriteLine($"Garland frames changed = {moved}, snow frames changed = {fell}");
+                window.Width+=32;
+                Series("effects-resize",5);
+                if(quit)return;
+                bool faded=glass?.AlphaIsApplied(64)==true;
+                bool controls=source.MainCardBorder.Child is { } child &&
+                    Math.Abs(child.Opacity-(window.AllowsTransparency?.89:1))<.002;
+                Console.WriteLine($"64% background after resize = {faded}, control opacity = {controls}");
+                option.Constant=false;
+                settings.PauseHolidayMotion=true;
+                ThemeManager.SetDecorations(settings);
+                GlassEffect.Update(ref glass,window,source.MainCardBorder,option,false,true);
+                Series("effects-hold",5);
+                if(quit)return;
+                bool held=glass?.AlphaIsApplied(100)==true;
+                bool still=!source.FestiveTrim.Running && !source.FallingSnow.Running;
+                Console.WriteLine($"100% during menu interaction = {held}, paused effects = {still}");
+                if(!moved || !fell || !faded || !controls || !held || !still)
+                    throw new InvalidOperationException("At least one window effect failed. Check the reported values.");
+                Console.WriteLine("Effects passed.");
+                return;
+            }
             Series("warmup",10);
             window.Hide();
             Series("hidden-view",30);
@@ -86,13 +151,14 @@ internal static class WindowsLab
             void VerifyMotion(bool running)
             {
                 if(quit)return;
-                bool allowed=running && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+                bool allowed=running && !SystemParameters.HighContrast;
                 if(source.FestiveTrim.Running!=allowed || source.FallingSnow.Running!=allowed ||
                     source.FestiveTrim.AnimatedBrushCount!=(allowed?HolidayMotionPolicy.Phases:0) ||
                     source.FallingSnow.LayerCount!=(allowed?HolidayMotionPolicy.Snow.Count:0))
                     throw new InvalidOperationException("Unexpected animation state for "+window.WindowState);
             }
             settings.HolidayLights=settings.ExtraLights=DecorationMode.On;
+            settings.GarlandMotion=settings.BackgroundSnow=DecorationMode.Off;
             ThemeManager.SetDecorations(settings);
             Series("festive-static",32);
             VerifyMotion(false);
@@ -126,7 +192,8 @@ internal static class WindowsLab
             window.Show();
             Series("festive-reopened",12);
             VerifyMotion(true);
-            ThemeManager.SetDecorations(DecorationMode.Auto,DecorationMode.Auto);
+            settings.GarlandMotion=settings.BackgroundSnow=DecorationMode.Off;
+            ThemeManager.SetDecorations(settings);
             Series("festive-stopped",8);
             VerifyMotion(false);
             if(quit)return;
@@ -151,13 +218,13 @@ internal static class WindowsLab
                 GlassEffect.Update(ref glass,window,source.MainCardBorder,option,false,true);
                 Series("opacity-without-blur",12,i=>{if(i==5)window.Width+=8;});
                 if(quit)return;
-                if(glass?.AlphaIsApplied(73)!=true)throw new InvalidOperationException("Native opacity did not survive resize.");
+                if(glass?.AlphaIsApplied(73)!=true)throw new InvalidOperationException("Window opacity did not survive resize.");
                 option.Constant=false;
                 GlassEffect.Update(ref glass,window,source.MainCardBorder,option,false,true);
                 Series("opacity-held",8);
                 if(quit)return;
                 if(glass?.AlphaIsApplied(100)!=true)throw new InvalidOperationException("Opaque menu state was not restored.");
-                Console.WriteLine("Windows confirmed 73% constant opacity, resize, and return to 100% without blur.");
+                Console.WriteLine("Verified 73% opacity, resize and return to 100% without blur.");
             }
             foreach(var mode in new[]{"glass-off","transparent","system-blur","reduced"})
             {

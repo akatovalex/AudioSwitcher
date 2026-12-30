@@ -11,20 +11,21 @@ public static class ThemeManager
     private static bool _subscribed;
     private static DecorationMode _trees, _lights, _snow = DecorationMode.Off, _extra, _ornaments;
     private static DecorationMode _garlandMotion = DecorationMode.Auto, _backgroundSnow = DecorationMode.Auto;
-    private static bool _motionPaused;
+    private static bool _motionPaused, _brightGarlands=true;
     private static System.Windows.Threading.DispatcherTimer? _decorationTimer;
 
     public static bool DecorationEnabled(DecorationMode mode, DateTime date) => SeasonalPolicy.Enabled(mode,date);
 
     internal static void SetDecorations(AppSettings s) =>
         SetDecorations(s.HolidayTrees,s.HolidayLights,s.HolidaySnow,s.ExtraLights,s.OrnamentThumbs,
-            s.GarlandMotion,s.BackgroundSnow,HolidayMotionPolicy.Paused(s));
+            s.GarlandMotion,s.BackgroundSnow,HolidayMotionPolicy.Paused(s),s.BrightGarlands);
 
     public static void SetDecorations(DecorationMode trees,DecorationMode lights,
         DecorationMode snow=DecorationMode.Off,DecorationMode extra=DecorationMode.Auto,
         DecorationMode ornaments=DecorationMode.Auto,DecorationMode garlandMotion=DecorationMode.Auto,
-        DecorationMode backgroundSnow=DecorationMode.Auto,bool pauseMotion=false)
+        DecorationMode backgroundSnow=DecorationMode.Auto,bool pauseMotion=false,bool brightGarlands=true)
     {
+        _brightGarlands=brightGarlands;
         (_garlandMotion,_backgroundSnow,_motionPaused)=(garlandMotion,backgroundSnow,pauseMotion);
         (_trees,_lights,_snow,_extra,_ornaments)=(trees,lights,snow,extra,ornaments);
         RefreshDecorations();
@@ -48,6 +49,7 @@ public static class ThemeManager
         Set("HolidayTreeVisibility",visible && DecorationEnabled(_trees,now)?Visibility.Visible:Visibility.Collapsed);
         Set("HolidaySnowEnabled",DecorationEnabled(_snow,now));
         Set("ExtraLightsEnabled",lower);
+        Set("BrightGarlands",_brightGarlands);
         var motion=HolidayMotionPolicy.Resolve(_garlandMotion,_backgroundSnow,now,upper,lower,
             _motionPaused,SystemParameters.HighContrast,SystemParameters.ClientAreaAnimation);
         Set("GarlandMotionEnabled",motion.Lights);
@@ -113,7 +115,12 @@ public static class ThemeManager
     {
         if (e.PropertyName is nameof(SystemParameters.HighContrast) or nameof(SystemParameters.ClientAreaAnimation)
             or null or "")
-            Application.Current?.Dispatcher.BeginInvoke(new Action(() => { if (_subscribed) RefreshDecorations(); }));
+            Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if(!_subscribed)return;
+                RefreshDecorations();
+                if(e.PropertyName is nameof(SystemParameters.HighContrast) or null or "")ThemeChanged?.Invoke();
+            }));
     }
 
     private static void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)

@@ -14,6 +14,10 @@ public sealed class HolidayTrim : HolidayMotion
     public static readonly DependencyProperty ExtraLightsProperty=DependencyProperty.Register(nameof(ExtraLights),typeof(bool),
         typeof(HolidayTrim),new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
     public bool ExtraLights { get=>(bool)GetValue(ExtraLightsProperty); set=>SetValue(ExtraLightsProperty,value); }
+    public static readonly DependencyProperty BrightProperty=DependencyProperty.Register(nameof(Bright),typeof(bool),
+        typeof(HolidayTrim),new FrameworkPropertyMetadata(true,FrameworkPropertyMetadataOptions.AffectsRender,
+            (obj,_)=>{ if(obj is HolidayTrim { Running:true } trim)trim.SetRunning(true); }));
+    public bool Bright {get=>(bool)GetValue(BrightProperty);set=>SetValue(BrightProperty,value);}
     private static SolidColorBrush Paint(string rgb)
     {
         var brush=new SolidColorBrush((Color)ColorConverter.ConvertFromString(rgb));
@@ -47,10 +51,26 @@ public sealed class HolidayTrim : HolidayMotion
                 Duration = TimeSpan.FromSeconds(HolidayMotionPolicy.CycleSeconds)
             };
             for (int i = 0; i <= HolidayMotionPolicy.Samples; i++)
-                animation.KeyFrames.Add(new LinearDoubleKeyFrame(HolidayMotionPolicy.Brightness(phase, i),
+                animation.KeyFrames.Add(new LinearDoubleKeyFrame(HolidayMotionPolicy.Brightness(phase,i,Bright),
                     KeyTime.FromPercent((double)i / HolidayMotionPolicy.Samples)));
             Loop(brush, Brush.OpacityProperty, animation);
             _bulbs[phase] = brush;
+        }
+    }
+
+    private void DrawBulb(DrawingContext dc,Brush light,Point center,bool bottom)
+    {
+        double glow=bottom ? (Running?.35:.22) : (Running?.32:.16);
+        double radius=bottom?3:3.7;
+        dc.PushOpacity(Bright ? glow+.16 : glow);
+        dc.DrawEllipse(light,null,center,radius+(Bright?.65:0),radius+(Bright?.65:0));
+        dc.Pop();
+        double x=bottom?1.55:1.5,y=bottom?1.55:1.9;
+        dc.DrawEllipse(light,null,center,x+(Bright?.38:0),y+(Bright?.32:0));
+        if(Bright || !Running && !bottom)
+        {
+            var spot=new Point(center.X-.35,center.Y-.45);
+            dc.DrawEllipse(Snow,null,spot,Bright?.66:.48,Bright?.76:.58);
         }
     }
 
@@ -77,11 +97,7 @@ public sealed class HolidayTrim : HolidayMotion
                 var light=_bulbs is { } lamps ? lamps[(4*i+j)%lamps.Length] : Lights[(i+j)%Lights.Length];
                 dc.DrawLine(Wire,new Point(px,py),new Point(px,py+1.7));
                 var pt=new Point(px,py+2.3);
-                dc.PushOpacity(Running ? .32 : .16);
-                dc.DrawEllipse(light,null,pt,3.7,3.7);
-                dc.Pop();
-                dc.DrawEllipse(light,null,pt,1.5,1.9);
-                if(!Running) dc.DrawEllipse(Snow,null,new Point(px-.35,py+1.85),.48,.58);
+                DrawBulb(dc,light,pt,false);
             }
         }
         if(ExtraLights)
@@ -104,10 +120,7 @@ public sealed class HolidayTrim : HolidayMotion
                     double t=(n+.5)/4;
                     var pt=new Point(x+t*step,y+14*t*(1-t));
                     var color=_bulbs is { } lamps ? lamps[(4*k+n+3)%lamps.Length] : Lights[(k*3+n+1)%4];
-                    dc.PushOpacity(Running ? .35 : .22);
-                    dc.DrawEllipse(color,null,pt,3,3);
-                    dc.Pop();
-                    dc.DrawEllipse(color,null,pt,1.55,1.55);
+                    DrawBulb(dc,color,pt,true);
                 }
             }
         }

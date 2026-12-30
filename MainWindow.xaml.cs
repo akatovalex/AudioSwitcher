@@ -83,6 +83,7 @@ public partial class MainWindow : Window
         _settings = settings;
         _isUpdatingUi = true;
         InitializeComponent();
+        AllowsTransparency=GlassEffect.PerPixelDesktop;
         _tabs=new TabLayout(NavHost,TabMixer,TabOutput,TabInput,MiniToggle);
         SetupMenus(this);
         var version = typeof(MainWindow).Assembly.GetName().Version;
@@ -959,6 +960,8 @@ public partial class MainWindow : Window
 
     private void MatchWindowBackground()
     {
+        // A solid HwndTarget would hide all alpha in the WPF brush above it.
+        if(AllowsTransparency)return;
         if (PresentationSource.FromVisual(this) is HwndSource { CompositionTarget: HwndTarget target }
             && ThemeManager.GetBrush("WindowBgBrush") is SolidColorBrush brush)
             target.BackgroundColor = brush.Color;

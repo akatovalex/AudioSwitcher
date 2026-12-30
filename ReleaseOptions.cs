@@ -33,7 +33,7 @@ public sealed class FrameOptions
     public AxisRule Width {get;set;}
     public AxisRule Height {get;set;}
     public bool Locked {get;set;}
-    public bool Stretch {get;set;}
+    public bool Stretch {get;set;}=true;
     public Dictionary<string,double> FullWidths {get;set;}=new();
     internal AxisRule Rule(bool x,bool wide=false)=>x && wide?AxisRule.Free:
         Sizing==WindowSizing.Content?AxisRule.Exact:Sizing==WindowSizing.Custom?(x?Width:Height):AxisRule.Free;

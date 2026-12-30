@@ -118,6 +118,22 @@ internal static class ReleaseChecks
             imported.Reset(false);
             check(imported.HideDeviceCards && !imported.HideAppCards,"Restore the two card defaults");
         }
+        foreach(var json in new[]{"{}","{\"DesktopFrame\":{},\"PlayerFrame\":{}}","{\"LastTab\":\"Output\",\"UiScale\":1.6}"})
+        {
+            var fresh=SettingsStore.Parse(System.Text.Encoding.UTF8.GetBytes(json),false);
+            foreach(bool mini in new[]{false,true})
+                check(fresh.Frame(mini).Sizing==WindowSizing.Content && fresh.Frame(mini).Stretch &&
+                    fresh.BrightGarlands,"Missing preferences enable both size defaults and brighter garlands");
+        }
+        var prior=SettingsStore.Parse("""{"BrightGarlands":false,"DesktopFrame":{"Sizing":0,"Stretch":false},"PlayerFrame":{"Sizing":2,"Height":1}}"""u8.ToArray(),false);
+        var saved=SettingsStore.Parse(SettingsStore.ExportBytes(prior),true);
+        check(!saved.DesktopFrame.Stretch && saved.DesktopFrame.Sizing==WindowSizing.Free && saved.PlayerFrame.Stretch &&
+            saved.PlayerFrame.Sizing==WindowSizing.Custom && saved.PlayerFrame.Height==AxisRule.Maximum &&
+            !saved.BrightGarlands,"Import preserves both choices independently of missing fields");
+        saved.Reset(false);
+        check(saved.BrightGarlands && saved.DesktopFrame.Stretch && saved.PlayerFrame.Stretch &&
+            saved.DesktopFrame.Sizing==WindowSizing.Content && saved.PlayerFrame.Sizing==WindowSizing.Content,
+            "Restore default size, stretch and brightness");
         check(defaults.PrioritizePlayingApps && defaults.HideProvider && !defaults.HideListProvider &&
             !defaults.HideMenuProvider,"Mixer and provider defaults");
         foreach(bool mini in new[]{false,true})
@@ -165,6 +181,10 @@ internal static class ReleaseChecks
             check(values.Background==(full?1:.9) &&
                 Math.Abs(values.Content*(uniform?values.Background:1)-(full?1:.72))<.0001,"Native and per-pixel opacity");
         }
+        foreach(int build in new[]{17763,18362,19041,19045,22000,22621,22631,26100,26200})
+            check(GlassPolicy.PerPixelDesktop(build)==(build<22621),"Desktop surface policy for build "+build);
+        var independent=GlassPolicy.Target(true,false,true,true,.37,.88,false);
+        check(independent==(.37,.88),"Per-pixel desktop keeps controls brighter than the background");
         check(GlassPolicy.Alpha(1)==255 && GlassPolicy.Alpha(.25)==64 && GlassPolicy.Alpha(.9)==230,"Native opacity byte");
         foreach(var date in new[]{new DateTime(2026,12,14),new DateTime(2026,12,15),new DateTime(2027,1,15),new DateTime(2027,1,16)})
         {
@@ -205,13 +225,27 @@ internal static class ReleaseChecks
             var snowfall=HolidayMotionPolicy.Resolve(DecorationMode.Off,DecorationMode.On,date,top,bottom,false,false,true);
             check(snowfall==(false,true),"Background snow works year-round without lights or trim");
         }
-        foreach(var (load,contrast,animations) in new[]{(true,false,true),(false,true,true),(false,false,false)})
-            check(HolidayMotionPolicy.Resolve(DecorationMode.On,DecorationMode.On,DateTime.Today,true,true,
-                load,contrast,animations)==(false,false),"Respect motion limits");
+        foreach(var d in new[]{new DateTime(2026,12,29),new DateTime(2027,6,1)})
+        foreach(bool windows in new[]{false,true})
+        foreach(bool pause in new[]{false,true})
+        foreach(bool contrast in new[]{false,true})
+        foreach(var glow in Enum.GetValues<DecorationMode>())
+        foreach(var snowMode in Enum.GetValues<DecorationMode>())
+        {
+            bool Expected(DecorationMode m)=>!pause && !contrast &&
+                (m==DecorationMode.On || (m==DecorationMode.Auto && d.Month==12 && windows));
+            check(HolidayMotionPolicy.Resolve(glow,snowMode,d,true,false,pause,contrast,windows)==
+                (Expected(glow),Expected(snowMode)),"Explicit On overrides the system animation switch only for the chosen effect");
+        }
         for(int phase=0;phase<HolidayMotionPolicy.Phases;phase++)
         {
             var samples=Enumerable.Range(0,HolidayMotionPolicy.Samples+1)
                 .Select(i=>HolidayMotionPolicy.Brightness(phase,i)).ToArray();
+            var bright=Enumerable.Range(0,HolidayMotionPolicy.Samples+1)
+                .Select(i=>HolidayMotionPolicy.Brightness(phase,i,true)).ToArray();
+            check(bright.Min()>=.5 && bright.Max()<=1 && Math.Abs(bright[0]-bright[^1])<1e-9 &&
+                bright.Average()>samples.Average() && bright.Zip(samples,(a,b)=>a+1e-12>=b).All(v=>v) &&
+                bright.Zip(bright.Skip(1),(a,b)=>Math.Abs(a-b)).Max()<.06,"Brighter mode keeps a smooth wave and brighter lows");
             check(samples.Min()>=.33 && samples.Max()<=1 && samples.Max()-samples.Min()>.6 &&
                 Math.Abs(samples[0]-samples[^1])<1e-9 &&
                 samples.Zip(samples.Skip(1),(a,b)=>Math.Abs(a-b)).Max()<.07,"Steady glow with no flash on wrap");
@@ -238,6 +272,7 @@ internal static class ReleaseChecks
             check((string?)snow.Attribute("Panel.ZIndex")=="-1" && (string?)snow.Attribute("IsHitTestVisible")=="False" &&
                 (string?)snow.Attribute("Focusable")=="False" && (string?)snow.Attribute("MotionEnabled")=="{DynamicResource BackgroundSnowEnabled}" &&
                 (string?)trim.Attribute("MotionEnabled")=="{DynamicResource GarlandMotionEnabled}","Background and trim stay clear of input");
+            check((string?)trim.Attribute("Bright")=="{DynamicResource BrightGarlands}","Shared garland brightness resource");
             var trees=doc.Descendants().Single(e=>e.Name.LocalName=="HolidayPines");
             check(trees.Parent!.Elements().Last()==trees && trees.Ancestors().Any(e=>e.Attributes().Any(a=>
                 a.Name.LocalName=="Name" && a.Value=="NavHost")),"Trees right of tabs");
@@ -245,6 +280,10 @@ internal static class ReleaseChecks
             check(speaker.Name.LocalName=="Button" && File.ReadAllText(name+".xaml.cs").Contains("TogglePlaybackMute(_masterDeviceId)"),
                 "Mute button uses visible output device");
         }
+        var media=XDocument.Load("MediaStrip.xaml");
+        var wheel=media.Descendants().Single(e=>e.Attribute("PreviewMouseWheel")?.Value=="SourceWheel");
+        check(wheel.Attributes().Any(a=>a.Name.LocalName=="Name" && a.Value=="SourceKey") &&
+            wheel.Attribute("Click")?.Value=="ChooseSource","Only the source button cycles apps and retains its click menu");
         var ui=XDocument.Load("MainWindow.xaml");
         IEnumerable<XElement> Children(string id)=>ui.Descendants().Single(e=>e.Attributes().Any(a=>
             a.Name.LocalName=="Name" && a.Value==id)).Elements();

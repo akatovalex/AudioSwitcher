@@ -162,6 +162,7 @@ public partial class MediaStrip : UserControl
     {
         InitializeComponent();
         TitleRepeat.Margin=new Thickness(TitleMotion.Gap,0,0,0);
+        SourceKey.MouseLeave+=(_,_)=>_sourceWheel.Reset();
         MouseEnter+=(_,_)=>RefreshOverlay();
         MouseLeave+=(_,_)=>RefreshOverlay();
         SeekBar.GotMouseCapture+=(_,_)=>_seekRevision=_source?.Revision ?? -1;
@@ -205,6 +206,7 @@ public partial class MediaStrip : UserControl
     {
         if (!_connected) return;
         _connected = false;
+        _sourceWheel.Reset();
         _source?.Detach(this);
         ResetSource();
         Marquee();
@@ -339,9 +341,12 @@ internal sealed partial class MediaSession : IDisposable
             Status.Paused or Status.Stopped => false,
             _ => null
         };
+        // Keep the controls below a caption while metadata for a newly pinned app
+        // is in flight. The wheel target stays under the pointer during the change.
+        string title=hasMedia && Pinned && _title.Length==0 && _artist.Length==0 ? SelectedLabel : _title;
         foreach (var v in _views.ToArray())
         {
-            v.Display(_title,_artist,playing,_cover,hasMedia,_fallbackLogo);
+            v.Display(title,_artist,playing,_cover,hasMedia,_fallbackLogo);
             SyncRepeat(v);
         }
     }

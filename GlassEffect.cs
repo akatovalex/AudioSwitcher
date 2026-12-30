@@ -8,24 +8,25 @@ using System.Windows.Media;
 
 namespace AudioSwitch;
 
-// The tray already has a per-pixel surface. Keep the normal HWND and its
-// WindowChrome intact so the shell can still resize and arrange the main window.
+// Use WPF per-pixel composition for the tray and pre-backdrop desktops.
+// A system backdrop needs a regular desktop HWND with WindowChrome.
 internal sealed class GlassEffect : IDisposable
 {
-    internal static bool CanBlur=>OperatingSystem.IsWindowsVersionAtLeast(10,0,22621) && !SystemParameters.HighContrast;
+    internal static bool PerPixelDesktop=>GlassPolicy.PerPixelDesktop(Environment.OSVersion.Version.Build);
+    internal static bool CanBlur=>!PerPixelDesktop && !SystemParameters.HighContrast;
     private const int StyleIndex=-20,Layered=0x80000;
     [StructLayout(LayoutKind.Sequential)]
     private struct Insets { internal int Left,Right,Top,Bottom; }
     [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(nint h,ref Insets frame);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint h,int key,ref int value,int size);
-    [DllImport("user32.dll",EntryPoint="GetWindowLongW")] private static extern int ReadStyle(nint h,int index);
+    [DllImport("user32.dll",EntryPoint="GetWindowLongW",SetLastError=true)] private static extern int ReadStyle(nint h,int index);
     [DllImport("user32.dll",EntryPoint="SetWindowLongW",SetLastError=true)] private static extern int WriteStyle(nint h,int index,int value);
-    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(nint hwnd,uint key,byte alpha,uint flags);
-    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint hwnd,out uint key,out byte alpha,out uint flags);
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool SetLayeredWindowAttributes(nint hwnd,uint key,byte alpha,uint flags);
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool GetLayeredWindowAttributes(nint hwnd,out uint key,out byte alpha,out uint flags);
     private readonly Window _owner;
     private readonly Border _panel;
     private readonly nint _handle;
-    private readonly bool _tray;
+    private readonly bool _perPixel, _desktopTint;
     private bool _layered,_acrylic,_rendering,_disposed,_constant,_repairQueued,_writing;
     private bool _addedStyle,_savedAlpha;
     private byte _originalAlpha;
@@ -76,7 +77,8 @@ internal sealed class GlassEffect : IDisposable
         _requestBlur=blur;
         _owner=w;
         _panel=panel;
-        _tray=w.AllowsTransparency;
+        _perPixel=w.AllowsTransparency;
+        _desktopTint=_perPixel && w is not TrayFlyoutWindow;
         _handle=new WindowInteropHelper(w).Handle;
         _source=PresentationSource.FromVisual(w) as HwndSource;
         if(blur)
@@ -89,7 +91,7 @@ internal sealed class GlassEffect : IDisposable
                 if(!_acrylic) ResetBackdrop();
             }
         }
-        if(_tray || _acrylic)
+        if(_perPixel || _acrylic)
         {
             if(_acrylic)
             {
@@ -98,7 +100,15 @@ internal sealed class GlassEffect : IDisposable
                     target.BackgroundColor=Colors.Transparent;
             }
             _tint=new SolidColorBrush();
-            _panel.Background=_tint;
+            if(_desktopTint)
+            {
+                // Paint once across the whole window. The resize margin must remain
+                // hit-testable, and the inner border must not apply opacity twice.
+                _owner.Background=_tint;
+                _panel.Background=Brushes.Transparent;
+                if(_source?.CompositionTarget is HwndTarget target)target.BackgroundColor=Colors.Transparent;
+            }
+            else _panel.Background=_tint;
         }
         else
         {
@@ -106,7 +116,7 @@ internal sealed class GlassEffect : IDisposable
             _savedAlpha=(ReadStyle(_handle,StyleIndex)&Layered)!=0 &&
                 GetLayeredWindowAttributes(_handle,out _originalKey,out _originalAlpha,out _originalFlags);
         }
-        _source?.AddHook(ObserveWindow);
+        if(!_perPixel)_source?.AddHook(ObserveWindow);
         w.MouseEnter+=MouseChanged;
         w.MouseLeave+=MouseChanged;
         w.AddHandler(Mouse.GotMouseCaptureEvent,new MouseEventHandler(MouseChanged),true);
@@ -117,7 +127,21 @@ internal sealed class GlassEffect : IDisposable
     // Verify alpha after that message has completed, outside the native callback.
     private nint ObserveWindow(nint hwnd,int msg,nint wParam,nint lParam,ref bool handled)
     {
-        if(!_disposed && !_tray && !_writing && !_repairQueued &&
+        // With no blur on a regular HWND, HwndTarget would clear WS_EX_LAYERED
+        // in WM_STYLECHANGING. Preserve only our alpha bit for the lifetime of
+        // the active fade. Forward all other style and layout changes.
+        if(!_disposed && _layered && msg==0x007C && unchecked((int)wParam)==StyleIndex && lParam!=0)
+        {
+            const int newStyleOffset=sizeof(int);
+            int proposed=Marshal.ReadInt32(lParam,newStyleOffset);
+            if(_writing || _addedStyle || _savedAlpha)
+            {
+                if((proposed&Layered)==0)Marshal.WriteInt32(lParam,newStyleOffset,proposed|Layered);
+                handled=true;
+            }
+            return 0;
+        }
+        if(!_disposed && !_writing && !_repairQueued &&
             (msg==0x007D || msg==0x031E || msg==0x02E0 || msg==0x031A || msg==0x0018 ||
              msg==0x0047 && _layered && (ReadStyle(hwnd,StyleIndex)&Layered)==0))
         {
@@ -151,23 +175,52 @@ internal sealed class GlassEffect : IDisposable
         try
         {
             int styles=ReadStyle(_handle,StyleIndex);
+            int readError=Marshal.GetLastPInvokeError();
+            if(styles==0 && readError!=0)
+            {
+                ReportAlphaFailure("Read extended window style",readError);
+                return;
+            }
             if((styles&Layered)==0)
             {
-                WriteStyle(_handle,StyleIndex,styles|Layered);
+                int previous=WriteStyle(_handle,StyleIndex,styles|Layered);
+                int error=Marshal.GetLastPInvokeError();
+                if(previous==0 && error!=0)
+                {
+                    ReportAlphaFailure("Enable layered window",error);
+                    return;
+                }
+                if((ReadStyle(_handle,StyleIndex)&Layered)==0)
+                {
+                    ReportAlphaFailure("Window style did not retain layered opacity",Marshal.GetLastPInvokeError());
+                    return;
+                }
                 _addedStyle=true;
             }
-            if(!SetLayeredWindowAttributes(_handle,0,alpha,2) && !_reported)
-            {
-                _reported=true;
-                Diagnostics.Log.Write("Apply window opacity",null);
-            }
+            if(!SetLayeredWindowAttributes(_handle,0,alpha,2))
+                ReportAlphaFailure("Apply window opacity",Marshal.GetLastPInvokeError());
         }
         finally{_writing=false;}
     }
     private bool _reported;
-    internal bool AlphaIsApplied(double percent)=>
-        _layered && GetLayeredWindowAttributes(_handle,out _,out byte applied,out uint flags) &&
-        (flags&2)!=0 && applied==GlassPolicy.Alpha(percent/100);
+    private void ReportAlphaFailure(string operation,int error)
+    {
+        if(_reported)return;
+        _reported=true;
+        if(error==0)Diagnostics.Log.Write(operation+" (no Windows error code)",new InvalidOperationException());
+        else Diagnostics.Log.Write(operation,null,error);
+    }
+
+    internal bool AlphaIsApplied(double percent)
+    {
+        if(_disposed || _source==null || _source.IsDisposed)return false;
+        if(_perPixel)
+            return _source.CompositionTarget is HwndTarget {UsesPerPixelOpacity:true} target &&
+                target.BackgroundColor.A==0 && _tint!=null && Math.Abs(_tint.Opacity-percent/100)<.001 &&
+                (_desktopTint ? _owner.Background==_tint && _panel.Background==Brushes.Transparent : _panel.Background==_tint);
+        return _layered && GetLayeredWindowAttributes(_handle,out _,out byte applied,out uint flags) &&
+            (flags&2)!=0 && applied==GlassPolicy.Alpha(percent/100);
+    }
 
     private void ResetBackdrop()
     {
@@ -214,13 +267,14 @@ internal sealed class GlassEffect : IDisposable
         if(_disposed)return;
         _disposed=true;
         Stop();
-        if(_source is {IsDisposed:false})_source.RemoveHook(ObserveWindow);
+        if(!_perPixel && _source is {IsDisposed:false})_source.RemoveHook(ObserveWindow);
         _owner.MouseEnter-=MouseChanged;
         _owner.MouseLeave-=MouseChanged;
         _owner.RemoveHandler(Mouse.GotMouseCaptureEvent,new MouseEventHandler(MouseChanged));
         _owner.RemoveHandler(Mouse.LostMouseCaptureEvent,new MouseEventHandler(MouseChanged));
         _panel.Child?.ClearValue(UIElement.OpacityProperty);
         if(_tint!=null)_panel.SetResourceReference(Border.BackgroundProperty,"WindowBgBrush");
+        if(_desktopTint)_owner.SetResourceReference(Control.BackgroundProperty,"WindowBgBrush");
         if(_acrylic)
         {
             ResetBackdrop();
@@ -228,7 +282,7 @@ internal sealed class GlassEffect : IDisposable
             if(PresentationSource.FromVisual(_owner) is HwndSource {CompositionTarget:HwndTarget target}
                && ThemeManager.GetBrush("WindowBgBrush") is SolidColorBrush fill) target.BackgroundColor=fill.Color;
         }
-        if(_layered)
+        if(_layered && _source is {IsDisposed:false} && (_savedAlpha || _addedStyle))
         {
             if(_savedAlpha)SetLayeredWindowAttributes(_handle,_originalKey,_originalAlpha,_originalFlags);
             else SetLayeredWindowAttributes(_handle,0,255,2);

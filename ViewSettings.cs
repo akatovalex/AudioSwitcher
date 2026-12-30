@@ -152,6 +152,10 @@ public partial class MainWindow
         Decorate(L("Trees","Ёлочки"),_settings.HolidayTrees,v=>_settings.HolidayTrees=v);
         Decorate(L("Garlands","Гирлянды"),_settings.HolidayLights,v=>_settings.HolidayLights=v);
         Decorate(L("More garlands","Больше гирлянд"),_settings.ExtraLights,v=>_settings.ExtraLights=v);
+        Switch(holiday,L("Brighter garlands","Яркие гирлянды"),_settings.BrightGarlands,v=>{
+            _settings.BrightGarlands=v;
+            ThemeManager.SetDecorations(_settings);
+        },baseline:true);
         Decorate(L("Snow along the edges","Снег по краям"),_settings.HolidaySnow,v=>_settings.HolidaySnow=v,baseline:DecorationMode.Off);
         Decorate(L("Ornaments on sliders","Шарики вместо ползунков"),_settings.OrnamentThumbs,v=>_settings.OrnamentThumbs=v);
         holiday.Children.Add(Caption(L("Auto runs from December 15 through January 15.",
@@ -170,10 +174,13 @@ public partial class MainWindow
                 "Украшения неподвижны. Снимите паузу, чтобы вернуть выбранные эффекты.")
             : L("Lights pulse on visible strands. Background snow is independent of the edge decorations.",
                 "Меняется яркость включённых гирлянд. Снег на фоне работает отдельно от снежинок по краям."),true));
-        if(_settings.ReduceLoad || SystemParameters.HighContrast || !SystemParameters.ClientAreaAnimation)
-            motion.Children.Add(Caption(_settings.ReduceLoad
-                ? L("Motion is paused in reduced load mode.","Анимация приостановлена в режиме сниженной нагрузки.")
-                : L("Motion is paused by Windows accessibility settings.","Анимация приостановлена по настройкам специальных возможностей Windows."),true));
+        if(SystemParameters.HighContrast)
+            motion.Children.Add(Caption(L("High contrast hides decorations.","В режиме высокой контрастности украшения скрыты."),true));
+        else if(_settings.ReduceLoad)
+            motion.Children.Add(Caption(L("Reduced load pauses both effects.","Режим сниженной нагрузки приостанавливает оба эффекта."),true));
+        else if(!SystemParameters.ClientAreaAnimation)
+            motion.Children.Add(Caption(L("Windows animations are off. Auto keeps decorations still. Select On for each effect you want to animate.",
+                "В Windows отключена анимация. В режиме «Авто» украшения неподвижны. Выберите «ВКЛ» для каждого нужного эффекта."),true));
         Switch(MixerOptions,L("Prioritize playing apps in Mixer","Приоритет звучащих приложений в микшере"),
             _settings.PrioritizePlayingApps,v=>_settings.PrioritizePlayingApps=v,baseline:true);
         MixerOptions.Children.Add(Caption(L("Playing media stays closest to the output. Other audible apps move down.",
@@ -226,7 +233,7 @@ public partial class MainWindow
                 Segment(WindowView,Axis(frame,true),true);
                 Segment(WindowView,Axis(frame,false),true);
             }
-            Switch(WindowView,StretchTitle,frame.Stretch,v=>frame.Stretch=v);
+            Switch(WindowView,StretchTitle,frame.Stretch,v=>frame.Stretch=v,baseline:true);
             WindowView.Children.Add(Caption(L("Right-click a blank area of the window to fill the monitor width.",
                 "Чтобы занять всю ширину монитора, нажмите ПКМ на свободном месте окна."),true));
             if(mode==Mode && IsLoaded)
@@ -255,7 +262,7 @@ public partial class MainWindow
         Switch(group,ConstantTitle,g.Constant,v=>g.Constant=v);
         group.Children.Add(Caption(L("Keep the selected opacity even while the pointer is over the window.",
             "Сохранять выбранную прозрачность и при наведении мыши."),true));
-        bool uniform=mode!=SurfaceMode.Tray && (!GlassEffect.CanBlur || g.Blur==0 || _settings.ReduceLoad ||
+        bool uniform=mode!=SurfaceMode.Tray && !AllowsTransparency && (!GlassEffect.CanBlur || g.Blur==0 || _settings.ReduceLoad ||
             mode==Mode && _glass is {NativeBlur:false});
         Range(group,uniform? L("Window opacity","Непрозрачность окна") : L("Background opacity","Непрозрачность фона"),
             25,100,g.Opacity,
@@ -267,7 +274,10 @@ public partial class MainWindow
             group.Children.Add(Caption(L("Windows declined blur. Using window opacity.",
                 "Windows отклонила запрос на размытие. Используется прозрачность окна."),true));
         if(mode!=SurfaceMode.Tray) Switch(group,L("System blur","Системное размытие"),g.Blur>0 && can,v=>g.Blur=v?30:0,can,can);
-        group.Children.Add(Caption(can?L("Windows controls blur strength. Without blur, the window opacity limits control opacity.",
+        group.Children.Add(Caption(mode!=SurfaceMode.Tray && AllowsTransparency?
+            L("Background and controls use separate opacity settings. System blur is unavailable on this version of Windows.",
+                "Прозрачность фона и элементов регулируется отдельно. В этой версии Windows системное размытие недоступно."):
+            can?L("Windows controls blur strength. Without blur, the window opacity limits control opacity.",
             "Силу размытия выбирает Windows. Без него непрозрачность окна ограничивает непрозрачность элементов."):
             mode==SurfaceMode.Tray?L("Tray transparency works without blur.","Прозрачность трея работает без размытия."):
             L("Blur needs Windows 11 22H2 or later and standard power mode. Fallback fades the entire window.",

@@ -17,10 +17,10 @@ internal static class Smoke
         ThemeManager.Initialize("Dark");
         try
         {
-            if (args is ["--windows-lab"] or ["--windows-lab","--soak"])
+            if (args is ["--windows-lab"] or ["--windows-lab","--soak" or "--effects"])
             {
                 app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
-                WindowsLab.Run(args.Length==2);
+                WindowsLab.Run(args.Contains("--soak"),args.Contains("--effects"));
                 return;
             }
             if (args is ["--perf"])
@@ -58,7 +58,8 @@ internal static class Smoke
                 throw new InvalidOperationException("Incomplete icon picker.");
             if (flyout.FindName("TrayFooter") == null || main.Icon == null)
                 throw new InvalidOperationException("Missing tray footer or application icon.");
-            if (main.ResizeMode != ResizeMode.CanResize || main.AllowsTransparency ||
+            if (main.ResizeMode != ResizeMode.CanResize || main.AllowsTransparency != GlassEffect.PerPixelDesktop ||
+                main.WindowStyle != WindowStyle.None || !flyout.AllowsTransparency ||
                 System.Windows.Shell.WindowChrome.GetWindowChrome(main) == null ||
                 main.FindName("MaximizeButton") is not Button)
                 throw new InvalidOperationException("Resizable shell window is incomplete.");
@@ -66,8 +67,17 @@ internal static class Smoke
             var frame = (FrameworkElement)main.Content;
             frame.Measure(new Size(900, 700));
             frame.Arrange(new Rect(0, 0, 900, 700));
-            if (contentGrid.ActualWidth > contentGrid.MaxWidth + 1)
-                throw new InvalidOperationException("Wide window stretches compact content.");
+            if (!double.IsPositiveInfinity(contentGrid.MaxWidth) || contentGrid.ActualWidth < 850)
+                throw new InvalidOperationException("New windows should use the available width.");
+            var limited=new AppSettings { UiScale=1 };
+            limited.DesktopFrame.Stretch=false;
+            var compactWindow=new MainWindow(limited);
+            var limitedFrame=(FrameworkElement)compactWindow.Content;
+            limitedFrame.Measure(new Size(900,700));
+            limitedFrame.Arrange(new Rect(0,0,900,700));
+            if(compactWindow.RootContentGrid.ActualWidth>377 || compactWindow.RootContentGrid.MaxWidth!=376)
+                throw new InvalidOperationException("Explicit compact width was lost.");
+            compactWindow.Media.Dispose();
             if (main.CanDragFrom(main.MasterSlider) || main.CanDragFrom(main.PinButton) ||
                 main.CanDragFrom(main.MasterMuteBtn) || main.CanDragFrom(main.MasterMuteIcon) ||
                 main.CanDragFrom(main.MiniToggle) || main.CanDragFrom(main.MediaButtons.Toggle) ||
@@ -291,7 +301,13 @@ internal static class Smoke
         settings.ExtraLights=DecorationMode.On;
         settings.ReduceLoad=false;
         ThemeManager.SetDecorations(settings);
-        bool allowed=SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+        bool allowed=!SystemParameters.HighContrast;
+        if(!main.FestiveTrim.Bright || !tray.FestiveTrim.Bright)throw new InvalidOperationException("Garland brightness default.");
+        settings.BrightGarlands=false;
+        ThemeManager.SetDecorations(settings);
+        if(main.FestiveTrim.Bright || tray.FestiveTrim.Bright)throw new InvalidOperationException("Garland brightness setting.");
+        settings.BrightGarlands=true;
+        ThemeManager.SetDecorations(settings);
         if(!Equals(resources["GarlandMotionEnabled"],allowed) || !Equals(resources["BackgroundSnowEnabled"],allowed)
             || main.FestiveTrim.Running || main.FallingSnow.Running || tray.FestiveTrim.Running || tray.FallingSnow.Running)
             throw new InvalidOperationException("Hidden visuals must not start motion.");

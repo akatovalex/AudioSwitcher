@@ -279,6 +279,7 @@
                 </Grid.RowDefinitions>
                 <local:HolidayTrim x:Name="FestiveTrim" Grid.RowSpan="2" Panel.ZIndex="50" IsHitTestVisible="False" Focusable="False"
                                    Visibility="{DynamicResource HolidayTrimVisibility}"
+                                   Bright="{DynamicResource BrightGarlands}"
                                    MotionEnabled="{DynamicResource GarlandMotionEnabled}"
                                    SnowEnabled="{DynamicResource HolidaySnowEnabled}" ExtraLights="{DynamicResource ExtraLightsEnabled}"
                                    LightsEnabled="{DynamicResource HolidayLightsEnabled}"/>

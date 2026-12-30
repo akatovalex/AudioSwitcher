@@ -1,4 +1,4 @@
-# AudioSwitch 1.3.6
+# AudioSwitch 1.3.7
 
 A compact volume mixer, device switcher and media controller for Windows 10 and 11 x64. Run it from the notification area, keep a small player above your work or leave a full-height mixer on a second display.
 
@@ -66,6 +66,8 @@ In **Mini player and media**, pick **Window** or **Tray**, then **Mixer**, **Aud
 
 All three cover sizes start at 60 logical pixels. Adjust Mini from 44 to 72 and the main window and tray from 32 to 72. Right-click the cover to resize it. The seek row spans the card by default. Choose the shorter version beside the artwork separately for each view. Hover to see the clocks and point at the bar to preview a time. **Auto** colors the elapsed section and handle scarlet (#FF0033) from December 15 through January 15 inclusive, in the local time zone. The rest of the year it uses a neutral shade. This works across all themes. Select Neutral, Scarlet or Theme for a fixed choice.
 
+Hover over **Media source** and scroll down or up to move one row in the same list you see when clicking the button. **Automatic** is the top row, even if a different source is currently playing. Scroll up from the first source to release the manual selection. Scrolling stops at both ends. Separate sessions from one app keep their own rows. Changing the selection leaves playback unchanged. This applies to the shared player in the desktop window, Mini and the tray. Per-app players stay with their application.
+
 Use the source button to pin a Windows media session. Automatic selection follows newly playing sources and remembers the last paused session. When multiple sessions share an application ID, the source menu requests their titles. Each app row can also have its own players. These controls send commands directly to their sessions. They never switch to a global media key when a session disappears.
 
 A previously active or paused source stays visible during idle periods as long as Windows still exposes the session. An empty idle metadata update keeps the previous title and cover. A newly playing source can still take priority. AudioSwitch releases the player when its session closes or disappears. A browser may withdraw a session even when its process is still running. AudioSwitch does not play silent audio or force a browser tab to stay awake.
@@ -91,12 +93,12 @@ Use **Sound and performance → Audio devices → Loudness button** to choose it
 
 ## Arrange the window
 
-New main and mini profiles both start in **Fit content** mode. Explicit sizes and modes saved by earlier versions are retained.
+New main and mini profiles both start in **Fit content** mode. **Stretch sliders, cards and titles** is also on when the corresponding preference is missing. These settings apply separately to the window and mini player. Existing values, including an explicit Off or Free setting in an older profile, are retained.
 
 - **Free** allows unused space around compact controls. Try **Center** on a portrait display. **Auto** aligns to the top in normal order and to the bottom in reverse order.
 - **Fit content** follows the active tab. **Custom** lets width and height each stay free, fit exactly or use content size as a minimum or maximum.
 - **Lock window position and size** applies independently to each desktop mode. Switch between modes using the Mini button or a middle click even when locked.
-- Right-click a blank area and choose **Fill monitor width**. Choose **Restore width** to return. Each display and mode has its own state. Turn on **Stretch sliders, cards and titles** if you want those elements to expand. Buttons and text keep their scale.
+- Right-click a blank area and choose **Fill monitor width**. Choose **Restore width** to return. Each display and mode has its own state. Turn off **Stretch sliders, cards and titles** to keep compact controls when the window grows wider. Buttons and fonts keep their scale either way.
 - Set tab labels separately in the window and tray. Choose icons with text, icons, text or Auto. Auto uses a small width buffer near the transition.
 - Use common or separate scales for the main window, tray and player. Per-display scaling is optional. Fresh profiles use 120%. Existing values are preserved. The Mini tab label can be hidden independently.
 
@@ -115,7 +117,7 @@ Only the background and resting border change. The layout, volume rails, device 
 
 Aero is off by default. Background and control opacity both start at 90%. Enable **Keep opacity on hover** for constant opacity. Otherwise, pointing at a window or using its menu temporarily restores full opacity. The main window, Mini and tray have separate settings.
 
-The tray renders its own transparent background. The desktop window requests a system backdrop when supported, with reduced load turned off. Without blur the window uses native opacity, which also caps the opacity of controls. The tray Mini tab follows the mini preferences without blur. High contrast disables the effect.
+Windows 10 and Windows 11 builds before 22621 use a WPF surface with independent background and control opacity for both the window and Mini. The tray uses this approach on all builds. In Windows 11 build 22621 or later, the desktop window can request a system backdrop when reduced load is off. On these newer builds, turning blur off uses uniform window opacity, which limits control opacity. The tray Mini tab follows the mini preferences without blur. High contrast disables transparency.
 
 ## Holiday theme and icon
 
@@ -125,10 +127,11 @@ Choose **New Year** for a dark green palette. The trees beside the tabs, upper g
 
 Under **Appearance → Animation**, **Garland glow** and **Falling snow in the background** each have **Auto / On / Off**. Both default to **Auto** and follow the same dates as the static decorations. **Snow along the edges** defaults to **Off**. Existing saved choices are preserved.
 
+- **Brighter garlands** starts on. It brightens the bulbs and soft glow of both strands, including when they are still. Turn it off for the previous appearance.
 - Select **On** for Garland glow with either strand enabled. A gentle wave changes bulb brightness over 4.8 seconds. The wire and trees stay still.
 - Enable falling snow for three layers of small flakes behind the controls in the window, tray and mini player. This also works with **Snow along the edges** off.
 - Turn on **Pause decorative animation** to keep the decorations still while leaving the effect choices, signal meters and title scrolling intact. You can do this with **Reduce system load** off. The pause setting is saved across restarts and profile transfers.
-- Reduced load and disabled Windows animations also pause movement. High contrast hides the decorations. Hiding or minimizing a window releases its animation clocks. Motion can resume when the window is visible again.
+- **Auto** keeps decorations still if Windows animations are off. Select **On** individually for glow or snow to animate them in AudioSwitch without changing the Windows preference. Reduced load or a manual pause stops both effects. High contrast hides the decorations. Hiding or minimizing a window releases its animation clocks. Motion can resume when the window is visible again.
 
 The separate **App and tray icon → Holiday tree** setting works with every theme. The ring remains the default. Raise the master volume to light the tree from the lower branches to the star. Each ten percentage points adds one light, with the star on at 91–100%. Zero volume and mute show a crossed-out speaker. The microphone indicator is unchanged. The tree follows the volume setting, so it stays still between adjustments. It updates the running window icon too. Windows can retain a pinned shortcut's original icon.
 
@@ -154,10 +157,11 @@ Use Windows x64 with the .NET 8 SDK and Desktop Runtime. From this directory run
 
 ```powershell
 .\Build.bat
+.\MeasureWindows.bat --effects
 .\MeasureMeters.bat
 .\MeasureWindows.bat
 ```
 
-Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.6\`. The other commands run optional benchmarks.
+Only the first command is required for a build. It runs portable checks and WPF smoke tests on Windows, renders demo views and publishes to `artifacts\v1.3.7\`. The short **--effects** check compares rendered frames for both decorations and tests opacity after a resize. It runs in an isolated test window and does not capture desktop images. The remaining commands run optional benchmarks.
 
-Read the [release notes](RELEASE-1.3.6.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.6.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.
+Read the [release notes](RELEASE-1.3.7.md), [change log](CHANGELOG.md) and [validation report](VALIDATION-1.3.7.md). The downloadable source kit also contains the offline test checklist and Git preparation instructions.

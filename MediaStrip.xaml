@@ -72,7 +72,7 @@
         </local:CaptionViewport>
         <Viewbox Grid.Column="2" x:Name="Commands" StretchDirection="DownOnly" VerticalAlignment="Center">
         <StackPanel x:Name="TransportKeys" Orientation="Horizontal">
-            <Button x:Name="SourceKey" Style="{StaticResource Transport}" Click="ChooseSource" ToolTip="Media source">
+            <Button x:Name="SourceKey" Style="{StaticResource Transport}" Click="ChooseSource" PreviewMouseWheel="SourceWheel" ToolTip="Media source">
                 <Path Data="M1,2H15V12H1Z M5,15H11 M8,12V15 M6,5L10,7L6,9Z" StrokeThickness="1.4" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
             <Button Tag="177" Click="TransportClick" Style="{StaticResource Transport}" ToolTip="{Binding Source={x:Static local:Loc.Instance}, Path=PrevTrack}">

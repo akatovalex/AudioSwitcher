@@ -12,9 +12,11 @@ internal static class HolidayMotionPolicy
         DecorationMode lights, DecorationMode snow, DateTime localDate,
         bool upperStrand, bool lowerStrand, bool paused, bool highContrast, bool windowsAnimations)
     {
-        if (paused || highContrast || !windowsAnimations) return (false, false);
-        return ((upperStrand || lowerStrand) && SeasonalPolicy.Enabled(lights,localDate),
-            ShowSnow(snow,localDate,highContrast));
+        if (paused || highContrast) return (false, false);
+        // Auto respects the system preference. An explicit On applies to this effect alone.
+        bool Active(DecorationMode effect) => effect==DecorationMode.On ||
+            windowsAnimations && SeasonalPolicy.Enabled(effect,localDate);
+        return ((upperStrand || lowerStrand) && Active(lights), Active(snow));
     }
 
     internal const int Phases = 8;
@@ -22,8 +24,11 @@ internal static class HolidayMotionPolicy
     internal const double CycleSeconds = 4.8;
 
     // A moving wave of light, with no fully dark frame and no abrupt change at the seam.
-    internal static double Brightness(int phase, int sample) =>
-        .67 + .33 * Math.Cos(Math.Tau * ((double)sample / Samples - (double)phase / Phases));
+    internal static double Brightness(int phase, int sample, bool bright=false)
+    {
+        double wave=Math.Cos(Math.Tau * ((double)sample / Samples - (double)phase / Phases));
+        return bright ? .75 + .25 * wave : .67 + .33 * wave;
+    }
 
     // Each layer repeats a fixed patch of snow, regardless of the size of the desktop.
     internal readonly record struct SnowLayer(int Width, int Height, int Count, double Speed,

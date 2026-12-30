@@ -18,8 +18,7 @@ namespace AudioSwitch;
 internal sealed partial class MediaSession
 {
     private readonly Dictionary<Session,Status?> _available=new();
-    private Session? _pin;
-    private string _remembered="",_pinnedId="",_iconOwner="";
+    private string _iconOwner="";
     private BitmapSource? _icon;
     private bool _sending;
     private long _lastProbe;
@@ -40,7 +39,11 @@ internal sealed partial class MediaSession
         return name.Length==0?"Media":name[..Math.Min(name.Length,42)];
     }
     internal string SelectedLabel=>_session==null?"":Label(_session);
-    internal bool Pinned=>_pin!=null;
+    internal void ScrollSources(int steps)
+    {
+        if(steps!=0 && _fixed==null)Reconcile(wheel:steps);
+    }
+
     internal void Sources(ContextMenu menu)
     {
         Reconcile();
@@ -49,8 +52,7 @@ internal sealed partial class MediaSession
             var item=new MenuItem{Header=label,IsChecked=selected};
             item.Click+=(_,_)=>{
                 if(choice!=null && !_available.ContainsKey(choice))return;
-                _pin=choice;_pinnedId=Id(choice);_remembered="";
-                Diagnostics.Log.Step(choice==null?"Source automatic":"Source pinned");
+                PinSource(choice);
                 Reconcile(auto:choice==null);
             };
             menu.Items.Add(item);
@@ -69,14 +71,19 @@ internal sealed partial class MediaSession
             }
             catch(Exception ex){Diagnostics.Log.Write("Source menu title",ex);}
         }
-        Add(Loc.Instance.IsEnglish?"Automatic":"Автоматически",_pin==null,null);
-        int i=0;
-        foreach(var s in _available.Keys)
+        var rows=SourceChoices();
+        for(int i=0;i<rows.Count;i++)
         {
+            var s=rows[i];
+            if(s==null)
+            {
+                Add(Loc.Instance.IsEnglish?"Automatic":"Автоматически",!Pinned,null);
+                continue;
+            }
             var suffix=_available[s]==Status.Playing?"  ▶":_available[s]==Status.Paused?"  Ⅱ":"";
-            string label=$"{++i}. {Label(s)}{suffix}";
+            string label=$"{i}. {Label(s)}{suffix}";
             var item=Add(label,s==_pin,s);
-            if(_available.Keys.Count(other=>Id(other)==Id(s))>1)_=Describe(item,s,label);
+            if(rows.Count(other=>other!=null && Id(other)==Id(s))>1)_=Describe(item,s,label);
         }
     }
     private void ListChanged(Manager sender,SessionsChangedEventArgs args)=>
@@ -97,7 +104,7 @@ internal sealed partial class MediaSession
         if(_manager!=null)try{_manager.SessionsChanged-=ListChanged;}catch{}
     }
     // Keep the exact session while visible. Restore by application only for a unique match.
-    private void Reconcile(Session? fresh=null,bool auto=false)
+    private void Reconcile(Session? fresh=null,bool auto=false,int wheel=0)
     {
         if(_disposed || _manager==null || !Needed)return;
         try
@@ -138,6 +145,9 @@ internal sealed partial class MediaSession
             }
             int p=Unique(_pinnedId);
             if(_pin==null && p>=0)_pin=list[p];
+            // Start at the checked menu row, including after a session restore.
+            // Returning to Automatic follows the same arbitration as a menu click.
+            if(wheel!=0 && MoveSourceSelection(wheel))auto=!Pinned;
             int last=auto?-1:Index(_session);
             if(last<0 && !auto && !list.Any(s=>_available[s]==Status.Playing))last=Unique(_remembered);
             int selected=PlaybackPolicy.Select(list.Count,Index(current),last,Index(_pin),Index(fresh),
@@ -308,13 +318,26 @@ public partial class MediaStrip
         RepeatKey.SetResourceReference(ForegroundProperty,active?"AccentBrush":"TextSecondaryBrush");
         RepeatKey.ToolTip=active?(en?"Stop repeating":"Выключить повтор"):RepeatKey.IsEnabled?
             (en?"Repeat this track":"Повторять трек"):(en?"Repeat unavailable. See player settings.":"Повтор недоступен. См. настройки плеера.");
-        SourceKey.ToolTip=(en?"Media source":"Источник медиа")+" · "+_source?.SelectedLabel;
-        SourceKey.SetResourceReference(ForegroundProperty,_source?.Pinned==true?"AccentBrush":"TextSecondaryBrush");
+        string name=_source?.SelectedLabel??"";
+        bool pinned=_source?.Pinned==true;
+        string mode=pinned?"":(en?" · Automatic":" · Автоматически");
+        SourceKey.ToolTip=(en?"Media source":"Источник медиа")+mode+(name.Length==0?"":" · "+name)+
+            (en?"\nScroll through the list. Automatic is at the top. Click to open the menu.":
+                "\nКолесо перемещает выбор по списку. Вверху — «Автоматически». Щелчок открывает меню.");
+        SourceKey.SetResourceReference(ForegroundProperty,pinned?"AccentBrush":"TextSecondaryBrush");
     }
     private void ChangeRepeat(object sender,RoutedEventArgs e)=>_source?.ToggleRepeat(AllowFallback);
+    private readonly MediaWheel _sourceWheel=new();
+    private void SourceWheel(object sender,System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if(e.Handled || e.Delta==0 || IsAppPlayer || !_connected || _source==null)return;
+        e.Handled=true;
+        _source.ScrollSources(_sourceWheel.Take(e.Delta,Environment.TickCount64));
+    }
     private void ChooseSource(object sender,RoutedEventArgs e)
     {
         if(_source==null)return;
+        _sourceWheel.Reset();
         var menu=new ContextMenu{PlacementTarget=SourceKey,Placement=PlacementMode.Bottom};
         _source.Sources(menu);
         var w=Window.GetWindow(this);

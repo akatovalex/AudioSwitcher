@@ -68,6 +68,7 @@ public sealed partial class AppSettings
     public DecorationMode HolidaySnow {get;set;}=DecorationMode.Off;
     public DecorationMode ExtraLights {get;set;}
     public DecorationMode OrnamentThumbs {get;set;}
+    public bool BrightGarlands {get;set;}=true;
     public bool PauseHolidayMotion {get;set;}
     public DecorationMode GarlandMotion {get;set;}=DecorationMode.Auto;
     public DecorationMode BackgroundSnow {get;set;}=DecorationMode.Auto;
@@ -86,6 +87,9 @@ public sealed partial class AppSettings
 
 internal static class GlassPolicy
 {
+    // Older builds cannot use a DWM system backdrop. Choose the WPF surface
+    // before creating the window, even if the user enables translucency later.
+    internal static bool PerPixelDesktop(int build)=>build<22621;
     internal static byte Alpha(double opacity)=>(byte)Math.Round(255*Math.Clamp(opacity,.25,1));
     internal static (double Background,double Content) Target(bool constant,bool menu,bool hover,
         bool captured,double background,double controls,bool uniform)

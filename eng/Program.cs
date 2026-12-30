@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string version = "1.3.6", branch = "release/" + version, tag = "v" + version;
+const string version = "1.3.7", branch = "release/" + version, tag = "v" + version;
 var root = Directory.GetCurrentDirectory();
 try
 {
@@ -17,8 +17,8 @@ try
     if (args.Length is < 1 or > 2 || args[0] is not ("prepare" or "publish"))
         throw new ArgumentException("Use build, prepare [repo] or publish [repo].");
     string repo = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args.Length == 2 ? args[1] : @"D:\ai\AudioSwitch"));
-    const string localBranch = branch + "-Release";
-    string tree = repo + "-" + tag + "-Release";
+    const string localBranch = branch + "-Fix1";
+    string tree = repo + "-" + tag + "-Fix1";
     var files = JsonSerializer.Deserialize<ReleaseFile[]>(File.ReadAllText(Path.Combine(root,"files.json")));
     if (files is not { Length: >0 } || files.Any(f => f==null || string.IsNullOrEmpty(f.path) ||
         f.accept is not { Length: >0 } || !f.accept.Contains(f.hash)) ||

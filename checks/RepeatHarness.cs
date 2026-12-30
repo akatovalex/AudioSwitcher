@@ -30,6 +30,7 @@ namespace Windows.Media.Control
     internal sealed class GlobalSystemMediaTransportControlsSession
     {
         internal event Action<Session,MediaPropertiesChangedEventArgs>? MediaPropertiesChanged;
+        internal string AppId {get;init;}="";
         internal bool IsRepeatEnabled {get;init;}
         internal RepeatMode AutoRepeatMode {get;set;}
         internal Status StatusNow {get;set;}=Status.Playing;
@@ -80,10 +81,79 @@ namespace AudioSwitch
         private static void Post(Action a)=>a();
         private static string Clean(string s)=>s.Trim();
         private void ReleaseIfIdle(){}
+        private static string Id(Session? s)=>s?.AppId??"";
         private static Status State(Session s)=>s.StatusNow;
         private SeekRange? Timeline()=>ReadTimeline(_session);
         private static SeekRange? ReadTimeline(Session? s)=>s?.CanSeek==true?
             new SeekRange(0,1_000_000_000,0,1_000_000_000,s.Position):null;
+
+        internal static void CheckWheel(Action<bool,string> check)
+        {
+            var hub=new MediaSession();
+            Session Add(string id,Status status)
+            {
+                var s=new Session{AppId=id,StatusNow=status};
+                hub._available.Add(s,status);
+                hub.ObserveTrack(s,status);
+                return s;
+            }
+            check(hub.SourceChoices().SequenceEqual(new Session?[]{null}) &&
+                !hub.MoveSourceSelection(1) && !hub.MoveSourceSelection(-1),"Automatic is the only row without sessions");
+            var a=Add("chrome",Status.Paused);
+            hub._session=a;
+            check(!hub.MoveSourceSelection(-1) && !hub.Pinned,"At the top, up keeps Automatic");
+            check(hub.MoveSourceSelection(1) && hub._pin==a && hub._pinnedId=="chrome",
+                "One source can be pinned even when it already plays in automatic mode");
+            check(!hub.MoveSourceSelection(1) && hub._pin==a,"Down cannot wrap from the last entry");
+            hub._remembered="chrome";
+            check(hub.MoveSourceSelection(-1) && !hub.Pinned && hub._pinnedId=="" && hub._remembered=="",
+                "Up from the first row removes the pin and stale owner");
+            var b=Add("chrome",Status.Playing);
+            var c=Add("msedge",Status.Paused);
+            var d=Add("spotify",Status.Playing);
+            hub._session=d;
+            Session?[] rows=[null,a,b,c,d];
+            check(hub.SourceChoices().SequenceEqual(rows),"Wheel and menu list each browser tab in the same order");
+            check(hub.MoveSourceSelection(1) && hub._pin==a,"Scroll from the checked Automatic row, not the playing session");
+            check(hub.MoveSourceSelection(1) && hub._pin==b && hub.MoveSourceSelection(-1) && hub._pin==a,
+                "Move in both directions between two sessions from one application");
+            check(hub.MoveSourceSelection(300) && hub._pin==d && !hub.MoveSourceSelection(1) &&
+                hub.MoveSourceSelection(-1) && hub._pin==c,"A fast scroll stops at the bottom and reverses immediately");
+            check(hub.MoveSourceSelection(-300) && !hub.Pinned && !hub.MoveSourceSelection(-1) &&
+                hub.MoveSourceSelection(1) && hub._pin==a,"A fast scroll stops at Automatic and reverses immediately");
+            foreach(int start in Enumerable.Range(0,rows.Length))
+            foreach(int steps in new[]{int.MinValue,-20,-4,-3,-2,-1,0,1,2,3,4,20,int.MaxValue})
+            {
+                hub.PinSource(rows[start]);
+                int stop=steps < -start ? 0 : steps>=rows.Length-start ? rows.Length-1 : start+steps;
+                bool changed=hub.MoveSourceSelection(steps);
+                check(changed==(start!=stop) && hub._pin==rows[stop] && hub._pinnedId==Id(rows[stop]),
+                    "Selection stays at the closest boundary for every starting row");
+            }
+            hub.PinSource(b);
+            hub._available[c]=Status.Stopped;
+            check(hub.MoveSourceSelection(1) && hub._pin==c,"An idle menu entry remains selectable");
+            hub._available[c]=Status.Closed;
+            hub.PinSource(b);
+            check(hub.MoveSourceSelection(1) && hub._pin==d && hub.MoveSourceSelection(-1) && hub._pin==b,
+                "Closed sessions are excluded in both directions");
+            hub._available.Remove(b);
+            check(hub.MoveSourceSelection(-1) && !hub.Pinned && hub.MoveSourceSelection(1) && hub._pin==a,
+                "A missing session cannot reappear through scrolling");
+            check(hub._available.Keys.All(s=>s.Calls==0),"Changing the target sends no seek commands");
+            var wheel=new MediaWheel();
+            check(wheel.Take(-120,100)==1 && wheel.Take(240,115)==-2,"Wheel direction and detents");
+            check(wheel.Take(40,200)==0 && wheel.Take(40,210)==0 && wheel.Take(40,220)==-1,"Accumulate small deltas");
+            check(wheel.Take(100,300)==0 && wheel.Take(-60,310)==0 && wheel.Take(-60,320)==1,"Discard reversed partial steps");
+            check(wheel.Take(90,400)==0 && wheel.Take(40,1700)==0,"Do not carry an old partial step");
+            wheel.Reset();
+            check(wheel.Take(80,1701)==0 && wheel.Take(0,1705)==0 && wheel.Take(40,1800)==-1,"Hover change resets the wheel");
+            hub.PinSource(null);
+            check(!hub.MoveSourceSelection(wheel.Take(-60,1900)) && !hub.Pinned &&
+                hub.MoveSourceSelection(wheel.Take(-60,1901)) && hub._pin==a &&
+                hub.MoveSourceSelection(wheel.Take(120,1950)) && !hub.Pinned,
+                "Precision-wheel down pins row one and up restores Automatic");
+        }
 
         internal static void CheckPresence(Action<bool,string> check)
         {
